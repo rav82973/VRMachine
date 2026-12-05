@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const salt = require('./salt');
+const stateLibrary = require('./statelibrary');
 
 // Lemonade's OpenAI-compatible API. Newer versions listen on 13305, older ones on 8000.
 const DEFAULT_URLS = ['http://localhost:13305/api/v1', 'http://localhost:8000/api/v1'];
@@ -291,6 +292,21 @@ async function chat(server, model, messages, maxTokens) {
   return String((choice && choice.message && choice.message.content) || '');
 }
 
+// When the request names state functions (for example "file.managed"), put their reference
+// text from the state library in front of the model, so it can answer questions about them.
+function stateNotes(config, prompt) {
+  const lib = stateLibrary.load(config);
+  if (!lib) return '';
+  const named = [...new Set(String(prompt).toLowerCase().match(/[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*/g) || [])]
+    .filter((name) => lib.functions[name]).slice(0, 3);
+  const notes = [`\n\nState files are written in the State Builder tab. This minion offers ${Object.keys(lib.functions).length} state functions in ${Object.keys(lib.modules).length} modules.`];
+  if (named.length) {
+    notes.push('State functions the user named, as this minion documents them (answer questions about them with action "none"):');
+    notes.push(named.map((name) => stateLibrary.card(lib, name, 500)).join('\n\n'));
+  }
+  return notes.join('\n');
+}
+
 // Turn a plain-language request into { say, action, problem, model }.
 async function ask(config, body) {
   const prompt = String(body.prompt || '').trim();
@@ -302,7 +318,7 @@ async function ask(config, body) {
   const history = (Array.isArray(body.history) ? body.history : []).slice(-6)
     .filter((item) => item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string')
     .map((item) => ({ role: item.role, content: item.content.slice(0, 1500) }));
-  const messages = [{ role: 'system', content: systemPrompt(profile, config) }].concat(history, [{ role: 'user', content: prompt + noThink(model) }]);
+  const messages = [{ role: 'system', content: systemPrompt(profile, config) + stateNotes(config, prompt) }].concat(history, [{ role: 'user', content: prompt + noThink(model) }]);
   const raw = await chat(server, model, messages, 900);
   const reply = extractJson(raw);
   if (!reply) {
@@ -336,4 +352,7 @@ async function status(config) {
   };
 }
 
-module.exports = { status, learn, ask, explain, summarize, extractJson, toAction, pickModel, systemPrompt, READ_ONLY };
+module.exports = {
+  status, learn, ask, explain, summarize, extractJson, toAction, pickModel, systemPrompt, READ_ONLY,
+  discover, chat, noThink, stripThinking, loadProfile, stateNotes,
+};

@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Checks the files the State Builder writes with the same tools Salt uses to read them.
+
+The builder (lib/statebuilder.js) produces text. This test renders that text with Jinja2
+and parses it with PyYAML, then compares the result with what was asked for.
+
+    python3 test/test_builder_yaml.py        (needs Node.js, PyYAML and Jinja2)
+"""
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+try:
+    import jinja2
+    import yaml
+except ImportError:    # pragma: no cover
+    print("SKIPPED: this test needs PyYAML and Jinja2 (pip install pyyaml jinja2)")
+    sys.exit(0)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BUILDER = os.path.join(HERE, "..", "lib", "statebuilder.js")
+
+
+def build(function, *arguments):
+    """Call one function of statebuilder.js and return what it returns."""
+    script = "const b = require(process.argv[1]); const a = JSON.parse(process.argv[2]); console.log(JSON.stringify(b[process.argv[3]](...a)));"
+    proc = subprocess.run(["node", "-e", script, BUILDER, json.dumps(arguments), function], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "node failed")
+    return json.loads(proc.stdout)
+
+
+def filter_by(lookup, grain="os_family", merge=None, default="default", base=None):
+    """What salt['grains.filter_by'] does, for a Debian minion."""
+    chosen = dict(lookup.get("Debian", lookup.get(default, {})))
+    if merge:
+        chosen.update(merge)
+    return chosen
+
+
+class Loader(jinja2.BaseLoader):
+    def __init__(self, files):
+        self.files = files
+
+    def get_source(self, environment, template):
+        if template not in self.files:
+            raise jinja2.TemplateNotFound(template)
+        return self.files[template], template, lambda: True
+
+
+def render(text, files=None, **context):
+    env = jinja2.Environment(loader=Loader(files or {}), undefined=jinja2.StrictUndefined)
+    salt = {"grains.filter_by": filter_by, "pillar.get": lambda key, default="": default}
+    return env.from_string(text).render(salt=salt, grains={"os_family": "Debian"}, pillar={}, **context)
+
+
+def load(text, files=None, **context):
+    return yaml.safe_load(render(text, files, **context))
+
+
+def arguments(state):
+    """[{'name': 'x'}, {'require': [...]}] -> {'name': 'x', 'require': [...]}"""
+    merged = {}
+    for item in state:
+        merged.update(item)
+    return merged
+
+
+class StateFiles(unittest.TestCase):
+    def test_values_keep_their_types(self):
+        text = build("renderState", {
+            "id": "web_index", "fun": "file.managed",
+            "args": [
+                {"name": "name", "value": "/var/www/html/index.html"},
+                {"name": "source", "value": "salt://web/files/index.html"},
+                {"name": "mode", "value": "0644"},
+                {"name": "makedirs", "value": "true", "type": "bool"},
+                {"name": "backup", "value": "false"},
+                {"name": "retry", "value": "3"},
+                {"name": "user", "value": "root"},
+                {"name": "comment", "value": "yes"},
+                {"name": "when", "value": "12:30"},
+                {"name": "version", "value": "1.24.0"},
+                {"name": "note", "value": "it's: tricky # text"},
+                {"name": "empty", "value": ""},
+                {"name": "contents", "value": "line one\nline two: with colon\n  indented"},
+                {"name": "pkgs", "type": "list", "value": "nginx\ncurl\n8080\n"},
+                {"name": "context", "type": "yaml", "value": "port: 80\nnames:\n  - a\n  - b"},
+            ],
+            "requisites": [{"type": "require", "module": "pkg", "id": "web_package"}, {"type": "watch", "module": "file", "id": "/etc/nginx/nginx.conf"}],
+            "unless": "test -f /tmp/skip && echo 'no'",
+        })
+        data = load(text)
+        self.assertEqual(list(data), ["web_index"])
+        args = arguments(data["web_index"]["file.managed"])
+        self.assertEqual(args["name"], "/var/www/html/index.html")
+        self.assertEqual(args["source"], "salt://web/files/index.html")
+        self.assertEqual(args["mode"], "0644")
+        self.assertIs(args["makedirs"], True)
+        self.assertIs(args["backup"], False)
+        self.assertEqual(args["retry"], 3)
+        self.assertEqual(args["user"], "root")
+        self.assertEqual(args["comment"], "yes")        # stays text, is not turned into True
+        self.assertEqual(args["when"], "12:30")         # stays text, is not turned into a number
+        self.assertEqual(args["version"], "1.24.0")
+        self.assertEqual(args["note"], "it's: tricky # text")
+        self.assertEqual(args["empty"], "")
+        self.assertEqual(args["contents"], "line one\nline two: with colon\n  indented\n")
+        self.assertEqual(args["pkgs"], ["nginx", "curl", 8080])
+        self.assertEqual(args["context"], {"port": 80, "names": ["a", "b"]})
+        self.assertEqual(args["require"], [{"pkg": "web_package"}])
+        self.assertEqual(args["watch"], [{"file": "/etc/nginx/nginx.conf"}])
+        self.assertEqual(args["unless"], "test -f /tmp/skip && echo 'no'")
+
+    def test_state_without_arguments_and_path_as_id(self):
+        data = load(build("renderState", {"id": "/etc/motd", "fun": "file.absent", "args": []}))
+        self.assertEqual(data, {"/etc/motd": {"file.absent": []}})
+
+    def test_map_values_reach_the_state(self):
+        map_text = build("renderMap", {
+            "formula": "web", "variable": "web", "families": ["Debian", "RedHat"], "default": "Debian",
+            "rows": [{"key": "package", "values": {"Debian": "nginx", "RedHat": "nginx-core"}},
+                     {"key": "docroot", "values": {"Debian": "/var/www/html", "RedHat": "/usr/share/nginx/html"}},
+                     {"key": "quote", "values": {"Debian": "say \"hi\"", "RedHat": ""}}],
+        })
+        self.assertEqual(render(map_text).strip(), "")    # a map file prints nothing by itself
+        added = build("addState", "# my states\n", {
+            "id": "web_package", "fun": "pkg.installed", "map": {"formula": "web", "variable": "web"},
+            "args": [{"name": "name", "value": "{{ web.package }}"}],
+        })
+        second = build("addState", added["content"], {
+            "id": "web_index", "fun": "file.managed", "map": {"formula": "web", "variable": "web"},
+            "args": [{"name": "name", "value": "{{ web.docroot }}/index.html"}, {"name": "contents", "value": "{{ web.quote }}"}],
+            "requisites": [{"type": "require", "module": "pkg", "id": "web_package"}],
+        })
+        content = second["content"]
+        self.assertEqual(content.count('{% from "web/map.jinja" import web with context %}'), 1)
+        data = load(content, files={"web/map.jinja": map_text})
+        self.assertEqual(arguments(data["web_package"]["pkg.installed"])["name"], "nginx")
+        index = arguments(data["web_index"]["file.managed"])
+        self.assertEqual(index["name"], "/var/www/html/index.html")
+        self.assertEqual(index["contents"], 'say "hi"')
+        self.assertEqual(index["require"], [{"pkg": "web_package"}])
+
+    def test_map_round_trip(self):
+        spec = {"formula": "db", "variable": "db", "grain": "os_family", "families": ["Debian", "Suse"], "default": "Suse", "pillar": False,
+                "rows": [{"key": "service", "values": {"Debian": "postgresql", "Suse": "postgresql"}}]}
+        parsed = build("parseMap", build("renderMap", spec))
+        self.assertEqual(parsed["variable"], "db")
+        self.assertEqual(parsed["families"], ["Debian", "Suse"])
+        self.assertEqual(parsed["default"], "Suse")
+        self.assertIs(parsed["pillar"], False)
+        self.assertEqual(parsed["rows"], spec["rows"])
+
+
+class ReactorFiles(unittest.TestCase):
+    def test_local_reaction(self):
+        text = build("renderReactor", {"id": "apply_web", "kind": "local", "fun": "state.apply", "target": "{{ data['id'] }}",
+                                        "args": [{"name": "mods", "value": "web"}, {"name": "test", "value": "true"}]})
+        data = load(text, data={"id": "salt-minion"}, tag="salt/minion/salt-minion/start")
+        self.assertEqual(data, {"apply_web": {"local.state.apply": [{"tgt": "salt-minion"}, {"args": [{"mods": "web"}, {"test": True}]}]}})
+
+    def test_runner_and_grain_target(self):
+        runner = load(build("renderReactor", {"id": "orchestrate", "kind": "runner", "fun": "state.orchestrate", "args": [{"name": "mods", "value": "orch.deploy"}]}), data={})
+        self.assertEqual(runner, {"orchestrate": {"runner.state.orchestrate": [{"args": [{"mods": "orch.deploy"}]}]}})
+        local = load(build("renderReactor", {"id": "ping_debian", "kind": "local", "fun": "test.ping", "target": "os_family:Debian", "targetType": "grain"}), data={})
+        self.assertEqual(local, {"ping_debian": {"local.test.ping": [{"tgt": "os_family:Debian"}, {"tgt_type": "grain"}]}})
+
+    def test_reactor_conf(self):
+        mappings = [{"tag": "salt/minion/*/start", "files": ["/srv/reactor/minion_start.sls"]},
+                    {"tag": "salt/beacon/*/inotify//etc/motd", "files": ["/srv/reactor/a.sls", "/srv/reactor/b.sls"]}]
+        text = build("renderReactorConf", mappings)
+        self.assertEqual(yaml.safe_load(text), {"reactor": [{"salt/minion/*/start": ["/srv/reactor/minion_start.sls"]},
+                                                            {"salt/beacon/*/inotify//etc/motd": ["/srv/reactor/a.sls", "/srv/reactor/b.sls"]}]})
+        self.assertEqual(build("parseReactorConf", text), {"managed": True, "mappings": mappings})
+        self.assertEqual(yaml.safe_load(build("renderReactorConf", [])), {"reactor": []})
+
+
+class BeaconFiles(unittest.TestCase):
+    def beacon(self, spec):
+        data = load(build("renderBeacon", spec))
+        (state_id, body), = data.items()
+        return state_id, body["beacon.present"]
+
+    def test_service(self):
+        state_id, args = self.beacon({"beacon": "service", "name": "web_service", "settings": {"services": "nginx\nssh", "interval": "30"}})
+        self.assertEqual(state_id, "beacon_web_service")
+        self.assertEqual(args, [{"name": "service"}, {"save": True},
+                                {"services": {"nginx": {"onchangeonly": True}, "ssh": {"onchangeonly": True}}}, {"interval": 30}])
+
+    def test_diskusage_memusage_load_inotify(self):
+        _, disk = self.beacon({"beacon": "diskusage", "name": "disk_full", "settings": {"mounts": "/ 90\n/var 80%"}})
+        self.assertEqual(disk[2:], [{"/": "90%"}, {"/var": "80%"}])
+        _, memory = self.beacon({"beacon": "memusage", "settings": {"percent": "80"}})
+        self.assertEqual(memory[2:], [{"percent": "80%"}])
+        _, load_args = self.beacon({"beacon": "load", "settings": {"averages": {"1m": "0.0 2.0", "5m": "0.0 1.5", "15m": "0.1, 1.0"}}})
+        self.assertEqual(load_args[2:], [{"averages": {"1m": [0.0, 2.0], "5m": [0.0, 1.5], "15m": [0.1, 1.0]}}, {"onchangeonly": True}])
+        _, watch = self.beacon({"beacon": "inotify", "name": "motd", "settings": {"files": "/etc/motd", "masks": ["modify", "delete"]}})
+        self.assertEqual(watch[2:], [{"files": {"/etc/motd": {"mask": ["modify", "delete"]}}}, {"disable_during_state_run": True}])
+
+    def test_other_beacon_with_own_settings(self):
+        _, args = self.beacon({"beacon": "status", "name": "status", "settings": {"raw": "- loadavg:\n    - all\n- time:\n    - all", "interval": "60"}})
+        self.assertEqual(args[2:], [{"loadavg": ["all"]}, {"time": ["all"]}, {"interval": 60}])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

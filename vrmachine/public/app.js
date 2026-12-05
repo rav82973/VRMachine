@@ -342,8 +342,8 @@
     return JSON.stringify(changes, null, 2);
   }
 
-  function renderStateResult(data, dryRun) {
-    const box = $('#state-result');
+  function renderStateResult(data, dryRun, into) {
+    const box = into || $('#state-result');
     box.replaceChildren();
     if (!data.result || typeof data.result !== 'object') {
       const pre = el('pre', { class: 'output' });
@@ -444,7 +444,7 @@
     for (const tab of document.querySelectorAll('.workbench .tab')) {
       tab.classList.toggle('is-active', tab.dataset.tab === name);
     }
-    for (const panel of ['commands', 'states', 'keys', 'git', 'cloudinit', 'assistant']) {
+    for (const panel of ['commands', 'states', 'builder', 'keys', 'git', 'cloudinit', 'assistant']) {
       $('#tab-' + panel).hidden = panel !== name;
     }
     if (name === 'states') loadStates();
@@ -452,6 +452,7 @@
     if (name === 'git') gitCall('/api/git/status');
     if (name === 'assistant') loadAssistant();
     if (name === 'cloudinit') renderCloudInitPicker();
+    if (name === 'builder' && window.VRMBuilder) window.VRMBuilder.show();
   }
 
   // ---- terminals -------------------------------------------------------------------------
@@ -832,6 +833,12 @@
     $('#ai-log').scrollTop = $('#ai-log').scrollHeight;
     input.focus();
   }
+
+  // What the State Builder (builder.js) shares with this file.
+  window.VRM = {
+    $, el, fill, api, showOutput, renderStateResult, showBanner, showTab,
+    minion: () => (state.overview && state.overview.minion ? state.overview.minion.name : 'salt-minion'),
+  };
 
   // ---- start ----------------------------------------------------------------------------
   $('#run-form').addEventListener('submit', runCommand);
