@@ -172,7 +172,8 @@ function Read-LabConfig {
 }
 
 # Writes a ready-to-use copy of a cloud-init file: the placeholders are replaced
-# with the login from vrmachine.config.json and the lab's public SSH key.
+# with the login name from vrmachine.config.json and the lab's public SSH key.
+# (__SSH_PASSWORD__ is still filled in if an older cloud-init file uses it.)
 function New-CloudInitFile {
     param([string]$Template, [string]$OutFile, [string]$User, [string]$Password, [string]$PublicKey)
     $source = $Template

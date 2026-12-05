@@ -6,9 +6,13 @@
 # change to an existing lab run 4-Rebuild-Lab.cmd (it deletes and recreates
 # the VMs).
 #
-# __SSH_USER__ and __SSH_PASSWORD__ are filled in from vrmachine.config.json
-# (sshUser and sshPassword) when the VM is launched, and __SSH_PUBLIC_KEY__ with
-# the lab's SSH key. Keep this user block: the build and VRMachine log in with it.
+# __SSH_USER__ is filled in from vrmachine.config.json (sshUser) and
+# __SSH_PUBLIC_KEY__ with the lab's SSH key when the VM is launched.
+# Keep this user block: the build and VRMachine log in with it.
+#
+# This file deliberately does very little. The account's password and the SSH
+# password setting are applied later by the build (vm/provision.sh), not here,
+# so a problem in cloud-init's password or SSH handling cannot break the lab.
 
 users:
   - default    # keeps the "ubuntu" user that Multipass itself needs
@@ -19,17 +23,7 @@ users:
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     lock_passwd: false
     ssh_authorized_keys:
-      - "__SSH_PUBLIC_KEY__"    # the lab key; the build and VRMachine log in with it
-
-chpasswd:
-  expire: false
-  users:
-    - name: __SSH_USER__
-      password: "__SSH_PASSWORD__"
-      type: text
-
-# Allow SSH logins with a password (cloud images only allow keys by default).
-ssh_pwauth: true
+      - "__SSH_PUBLIC_KEY__"
 
 # More things cloud-init can do. Remove the "#" marks to use them.
 #

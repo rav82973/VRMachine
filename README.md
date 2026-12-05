@@ -68,13 +68,15 @@ Each VM has a cloud-init file in the `cloud-init` folder (`salt-master.yaml`,
 `salt-minion.yaml`). Multipass hands it to the VM when the VM is created, and
 cloud-init runs it once, at first boot.
 
-As shipped, the files create the `sshUser` account (a member of the `sudo`
-group that can become root without a password), set its password, give it the
-lab's SSH key, and allow SSH logins with a password. The words `__SSH_USER__`
-and `__SSH_PASSWORD__` in the files are replaced with `sshUser` and
-`sshPassword` from `vrmachine.config.json` when the VM is launched, and
-`__SSH_PUBLIC_KEY__` with the lab key. Keep that user block: the build and
-VRMachine log in with it.
+As shipped, the files do one thing: create the `sshUser` account (a member of
+the `sudo` group that can become root without a password) and give it the
+lab's SSH key. The word `__SSH_USER__` in the files is replaced with `sshUser`
+from `vrmachine.config.json` when the VM is launched, and `__SSH_PUBLIC_KEY__`
+with the lab key. Keep that user block: the build and VRMachine log in with it.
+
+The account's password (`sshPassword`) and the setting that allows SSH logins
+with a password are applied afterwards by the build (`vm/provision.sh`), not
+by cloud-init. That keeps cloud-init's job small, so it has less to go wrong.
 
 The lab key is the pair of files `lab-ssh-key` and `lab-ssh-key.pub` that the
 build creates in the kit folder. The build and VRMachine log in with the key
@@ -207,6 +209,7 @@ only runs the tests.
 | `vrmachine.config.json` | Windows | Settings for the lab and the console |
 | `vm/provision.sh` | each VM | Root password and SSH, Salt repository, master or minion setup |
 | `4-Rebuild-Lab.cmd` | Windows | Deletes the lab VMs and builds them again (asks first) |
+| `5-Scan-For-Viruses.cmd`, `Scan-For-Viruses.ps1` | Windows | Optional: Microsoft Defender scan of this folder |
 | `cloud-init/` | each VM, at creation | First-boot setup: the `sshUser` account and anything you add |
 | `vm/test-lab.sh` | master VM | 29 pass/fail checks; exit code 0 only when all pass |
 | `salt/` | master VM (`/srv/salt`) | `top.sls` and the two practice states |
@@ -215,7 +218,17 @@ only runs the tests.
 
 VRMachine's libraries are included (also in the Git repository), so nothing is downloaded when it starts:
 ssh2 1.17.0 and ws 8.23.1 in `vrmachine/node_modules`, xterm.js 6.0.0 in
-`vrmachine/public/vendor`.
+`vrmachine/public/vendor`. The files in `node_modules` are the same as the
+packages on the npm registry, with one file left out: `ssh2/util/pagent.exe`,
+a helper for PuTTY's key agent that VRMachine never uses. The kit therefore
+contains no compiled programs at all.
+
+## Virus scan
+
+Double-click **`5-Scan-For-Viruses.cmd`** to have Microsoft Defender (the
+antivirus built into Windows) scan this folder. Nothing is deleted or changed.
+The result is shown and saved in `virus-scan-log.txt`; the last line reads
+`RESULT: CLEAN`, `THREATS FOUND` or `FAILED`.
 
 ## Day to day
 
