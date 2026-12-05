@@ -146,12 +146,17 @@ async function runSetup(options) {
     `else mkdir -p /srv/salt && cp -r ${REMOTE}/salt/. /srv/salt/ && chmod -R a+rX /srv/salt; fi`, 'Publishing the states');
 
   if (!options.testOnly) {
+    // Passwords travel as files, not on a command line. provision.sh deletes them after use.
     let passwordEnv = '';
+    if (config.sshPassword) {
+      await upload(masterVm, `${REMOTE}/lab-password`, config.sshPassword + '\n', true);
+      await upload(minionVm, `${REMOTE}/lab-password`, config.sshPassword + '\n', true);
+      passwordEnv += ` LAB_USER=${sq(config.sshUser)} LAB_PASSWORD_FILE=${REMOTE}/lab-password`;
+    }
     if (config.rootPassword) {
-      // The password travels as a file, not on a command line. provision.sh deletes it after use.
       await upload(masterVm, `${REMOTE}/root-password`, config.rootPassword + '\n', true);
       await upload(minionVm, `${REMOTE}/root-password`, config.rootPassword + '\n', true);
-      passwordEnv = ` ROOT_PASSWORD_FILE=${REMOTE}/root-password`;
+      passwordEnv += ` ROOT_PASSWORD_FILE=${REMOTE}/root-password`;
     }
 
     step(`Setting up the Salt master on ${master} (Salt ${lts} LTS). This takes a few minutes.`);

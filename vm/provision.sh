@@ -11,6 +11,10 @@
 #   ROOT_PASSWORD_FILE=<path>   file whose first line is the root password to set.
 #                               Root SSH password login is switched on with it.
 #                               The file is deleted after use.
+#   LAB_USER=<name>             the account cloud-init created (for example demouser)
+#   LAB_PASSWORD_FILE=<path>    file whose first line is that account's password.
+#                               SSH password login is switched on with it.
+#                               The file is deleted after use.
 #   master only:
 #     AUTOSIGN=<pattern>        minion ids whose keys are accepted automatically
 #                               (default: salt-minion*)
@@ -27,6 +31,8 @@ set -euo pipefail
 ROLE="${ROLE:-}"
 SALT_LTS="${SALT_LTS:-3008}"
 ROOT_PASSWORD_FILE="${ROOT_PASSWORD_FILE:-}"
+LAB_USER="${LAB_USER:-}"
+LAB_PASSWORD_FILE="${LAB_PASSWORD_FILE:-}"
 AUTOSIGN="${AUTOSIGN:-salt-minion*}"
 MASTER_IP="${MASTER_IP:-}"
 MASTER_HOST="${MASTER_HOST:-}"
@@ -72,25 +78,47 @@ minion_accepted() {
 # ---------------------------------------------------------------------------
 # Steps shared by both roles
 # ---------------------------------------------------------------------------
-set_root_access() {
-    if [[ -z "${ROOT_PASSWORD_FILE}" || ! -f "${ROOT_PASSWORD_FILE}" ]]; then
-        log "No root password file given; root password and SSH settings are left alone"
+# read_secret <file>   prints the first line of the file, then deletes the file
+read_secret() {
+    local file="$1" value
+    value="$(head -n 1 "${file}")"
+    rm -f -- "${file}"
+    printf '%s' "${value%$'\r'}"
+}
+
+# Sets the passwords that were handed over as files and allows SSH password logins.
+# cloud-init only creates the lab account; its password is set here, where a
+# failure is visible and stops the build.
+set_login_access() {
+    local permit_root="" password changed=0
+    if [[ -n "${LAB_USER}" && -n "${LAB_PASSWORD_FILE}" && -f "${LAB_PASSWORD_FILE}" ]]; then
+        id "${LAB_USER}" >/dev/null 2>&1 || die "the user '${LAB_USER}' does not exist; cloud-init should have created it"
+        log "Setting the password of '${LAB_USER}'"
+        password="$(read_secret "${LAB_PASSWORD_FILE}")"
+        [[ -n "${password}" ]] || die "the password file for '${LAB_USER}' is empty"
+        printf '%s:%s\n' "${LAB_USER}" "${password}" | chpasswd
+        changed=1
+    fi
+    if [[ -n "${ROOT_PASSWORD_FILE}" && -f "${ROOT_PASSWORD_FILE}" ]]; then
+        log "Setting the root password"
+        password="$(read_secret "${ROOT_PASSWORD_FILE}")"
+        [[ -n "${password}" ]] || die "the root password file is empty"
+        printf 'root:%s\n' "${password}" | chpasswd
+        permit_root="PermitRootLogin yes"
+        changed=1
+    fi
+    if (( ! changed )); then
+        log "No password files given; passwords and SSH settings are left alone"
         return 0
     fi
-    log "Setting the root password and allowing root to log in over SSH"
-    local password
-    password="$(head -n 1 "${ROOT_PASSWORD_FILE}")"
-    password="${password%$'\r'}"
-    rm -f "${ROOT_PASSWORD_FILE}"
-    [[ -n "${password}" ]] || die "the root password file is empty"
-    printf 'root:%s\n' "${password}" | chpasswd
 
+    log "Allowing SSH logins with a password"
     # The 01- prefix makes this file win over the cloud image's own settings.
     install -d -m 755 /etc/ssh/sshd_config.d
-    cat >/etc/ssh/sshd_config.d/01-vrmachine.conf <<'EOF'
-# Written by provision.sh for the VRMachine lab: root may log in with a password.
-PermitRootLogin yes
+    cat >/etc/ssh/sshd_config.d/01-vrmachine.conf <<EOF
+# Written by provision.sh for the VRMachine lab.
 PasswordAuthentication yes
+${permit_root}
 EOF
     sshd -t
     systemctl restart ssh
@@ -227,7 +255,7 @@ grep -qi '^ID=ubuntu' /etc/os-release 2>/dev/null || die "this script is written
 
 export DEBIAN_FRONTEND=noninteractive
 
-set_root_access
+set_login_access
 add_salt_repo
 if [[ "${ROLE}" == "master" ]]; then
     setup_master

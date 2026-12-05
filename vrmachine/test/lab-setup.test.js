@@ -128,9 +128,9 @@ test('a full build logs in with the key, copies the kit, sets up both VMs and ru
   assert.ok(index('bash /opt/vrmachine-lab/test-lab.sh') > index('ROLE=minion'));
 
   assert.equal(commands[index('ROLE=master')],
-    "env ROLE=master SALT_LTS=3008 AUTOSIGN='salt-minion' ROOT_PASSWORD_FILE=/opt/vrmachine-lab/root-password bash /opt/vrmachine-lab/provision.sh 2>&1");
+    "env ROLE=master SALT_LTS=3008 AUTOSIGN='salt-minion' LAB_USER='demouser' LAB_PASSWORD_FILE=/opt/vrmachine-lab/lab-password ROOT_PASSWORD_FILE=/opt/vrmachine-lab/root-password bash /opt/vrmachine-lab/provision.sh 2>&1");
   assert.equal(commands[index('ROLE=minion')],
-    "env ROLE=minion SALT_LTS=3008 MASTER_IP=127.0.0.1 MASTER_HOST='salt-master.mshome.net' MINION_ID='salt-minion' ROOT_PASSWORD_FILE=/opt/vrmachine-lab/root-password bash /opt/vrmachine-lab/provision.sh 2>&1");
+    "env ROLE=minion SALT_LTS=3008 MASTER_IP=127.0.0.1 MASTER_HOST='salt-master.mshome.net' MINION_ID='salt-minion' LAB_USER='demouser' LAB_PASSWORD_FILE=/opt/vrmachine-lab/lab-password ROOT_PASSWORD_FILE=/opt/vrmachine-lab/root-password bash /opt/vrmachine-lab/provision.sh 2>&1");
   assert.equal(commands[commands.length - 1], "env MINION_ID='salt-minion' LAB_USER='demouser' bash /opt/vrmachine-lab/test-lab.sh 2>&1");
 
   // files arrive intact, with Linux line endings; the password file is created private
@@ -140,12 +140,13 @@ test('a full build logs in with the key, copies the kit, sets up both VMs and ru
   assert.match(seen.inputs["mkdir -p '/opt/vrmachine-lab/salt/labtest' && cat > '/opt/vrmachine-lab/salt/labtest/init.sls'"], /labtest_packages/);
   assert.ok(seen.inputs["mkdir -p '/opt/vrmachine-lab/salt/webserver' && cat > '/opt/vrmachine-lab/salt/webserver/init.sls'"]);
   assert.equal(seen.inputs["umask 077; mkdir -p '/opt/vrmachine-lab' && cat > '/opt/vrmachine-lab/root-password'"], 'root-pw\n');
+  assert.equal(seen.inputs["umask 077; mkdir -p '/opt/vrmachine-lab' && cat > '/opt/vrmachine-lab/lab-password'"], 'the-password-is-not-accepted-here\n');
 
   // output from the VMs is shown as it happens
   assert.match(output, /==> Setting up the Salt master on salt-master/);
   assert.match(output, /==> The master is ready/);
   assert.match(output, /29 passed, 0 failed/);
-  assert.ok(!output.includes('root-pw'));
+  assert.ok(!output.includes('root-pw') && !output.includes('the-password-is-not-accepted-here'));
 });
 
 test('a cloud-init error is explained and the build carries on', async () => {
@@ -162,7 +163,7 @@ test('test-only copies the states and runs the tests, nothing else', async () =>
   mode.testsFail = true;
   const { code } = await run({ testOnly: true });
   assert.equal(code, 1, 'the exit code of the lab tests is passed on');
-  assert.ok(!seen.commands.some((command) => command.includes('ROLE=') || command.includes('root-password') || command.includes('salt-key')));
+  assert.ok(!seen.commands.some((command) => command.includes('ROLE=') || command.includes('-password') || command.includes('salt-key')));
   assert.ok(seen.commands.some((command) => command.includes('/srv/salt/.git')));
 });
 

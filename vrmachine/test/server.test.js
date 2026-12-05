@@ -57,7 +57,7 @@ const GIT_STATUS = { gitInstalled: true, connected: true, remote: 'git@github.co
 function respond(command) {
   const json = (value) => ({ stdout: JSON.stringify(value) });
   if (command.includes('@@USERDATA')) {
-    return { stdout: 'status: done\nextended_status: done\n@@USERDATA\n#cloud-config\nusers:\n  - default\n  - name: demouser\nchpasswd:\n  users:\n    - name: demouser\n      password: "super-secret"\n@@LOG\nCloud-init v. 24.4 finished at Fri, 04 Dec 2026\n' };
+    return { stdout: 'status: done\nextended_status: done\n@@USERDATA\n#cloud-config\nusers:\n  - default\n  - name: demouser\nchpasswd:\n  users:\n    - name: demouser\n      password: "example-secret-value"\n@@LOG\nCloud-init v. 24.4 finished at Fri, 04 Dec 2026\n' };
   }
   if (command.startsWith('python3 - ')) {
     if (gitFails) return json({ ok: false, error: 'Could not reach the repository: Permission denied (publickey).', status: Object.assign({}, GIT_STATUS, { connected: false }) });
@@ -656,7 +656,7 @@ test('cloud-init view shows status, user-data without passwords, and the log', a
   assert.match(data.status, /^status: done/);
   assert.match(data.userData, /name: demouser/);
   assert.match(data.userData, /password: "\*{8}"/);
-  assert.ok(!JSON.stringify(data).includes('super-secret'));
+  assert.ok(!JSON.stringify(data).includes('example-secret-value'));
   assert.match(data.log, /finished at/);
   assert.equal((await api('/api/cloudinit?vm=something-else')).status, 400);
 });
