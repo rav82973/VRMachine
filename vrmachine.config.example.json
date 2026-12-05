@@ -1,0 +1,20 @@
+{
+  "masterVm": "salt-master",
+  "minionVm": "salt-minion",
+  "sshUser": "demouser",
+  "sshPassword": "CHANGE-ME-lab-user-password",
+  "rootPassword": "CHANGE-ME-root-password",
+  "uiPort": 8650,
+  "ubuntuRelease": "24.04",
+  "saltLts": "3008",
+  "masterCpus": 2,
+  "masterMemory": "2G",
+  "masterDisk": "15G",
+  "minionCpus": 2,
+  "minionMemory": "2G",
+  "minionDisk": "10G",
+  "masterCloudInit": "cloud-init/salt-master.yaml",
+  "minionCloudInit": "cloud-init/salt-minion.yaml",
+  "llmBaseUrl": "",
+  "llmModel": ""
+}

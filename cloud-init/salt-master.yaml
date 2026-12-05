@@ -1,0 +1,39 @@
+#cloud-config
+# cloud-init for the salt-master VM. It is applied once, when the VM is created.
+#
+# Edit this file to change what happens at first boot: extra users, packages,
+# files, commands. cloud-init only runs when a VM is created, so to apply a
+# change to an existing lab run 4-Rebuild-Lab.cmd (it deletes and recreates
+# the VMs).
+#
+# __SSH_USER__ is filled in from vrmachine.config.json (sshUser) and
+# __SSH_PUBLIC_KEY__ with the lab's SSH key when the VM is launched.
+# Keep this user block: the build and VRMachine log in with it.
+#
+# This file deliberately does very little. The account's password and the SSH
+# password setting are applied later by the build (vm/provision.sh), not here,
+# so a problem in cloud-init's password or SSH handling cannot break the lab.
+
+users:
+  - default    # keeps the "ubuntu" user that Multipass itself needs
+  - name: __SSH_USER__
+    gecos: Lab administrator
+    shell: /bin/bash
+    groups: [sudo, adm]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: false
+    ssh_authorized_keys:
+      - "__SSH_PUBLIC_KEY__"
+
+# More things cloud-init can do. Remove the "#" marks to use them.
+#
+# packages:
+#   - htop
+#
+# write_files:
+#   - path: /etc/motd
+#     content: |
+#       Welcome to the Salt lab (salt-master).
+#
+# runcmd:
+#   - [sh, -c, "date > /var/log/lab-first-boot.log"]
