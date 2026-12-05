@@ -60,6 +60,7 @@
       <div class="tabs" role="tablist">
         <button class="tab is-active" type="button" role="tab" data-tab="commands">Commands</button>
         <button class="tab" type="button" role="tab" data-tab="states">States</button>
+        <button class="tab" type="button" role="tab" data-tab="builder">State Builder</button>
         <button class="tab" type="button" role="tab" data-tab="keys">Keys</button>
         <button class="tab" type="button" role="tab" data-tab="git">Git</button>
         <button class="tab" type="button" role="tab" data-tab="cloudinit">Cloud-init</button>
@@ -114,6 +115,44 @@
             <div id="state-result"></div>
             <div class="panel-title" id="state-file-title">Pick a state to see its file.</div>
             <pre id="state-file" class="output output-file" tabindex="0"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div id="tab-builder" class="tab-panel" hidden>
+        <div class="sb-head">
+          <label class="inline">Formula
+            <select id="sb-formula"></select>
+          </label>
+          <button id="sb-new" class="btn btn-small" type="button">New formula</button>
+          <span class="bus-spacer"></span>
+          <span id="sb-lib" class="pill pill-muted">State library: checking...</span>
+          <button id="sb-lib-load" class="btn btn-small" type="button" title="Asks the minion for every state module and function it offers, with arguments and documentation">Load from the minion</button>
+        </div>
+        <div class="sb-steps" id="sb-steps" role="tablist">
+          <button class="sb-step is-active" type="button" data-step="folders"><b>1</b> Folders and files</button>
+          <button class="sb-step" type="button" data-step="state"><b>2</b> States</button>
+          <button class="sb-step" type="button" data-step="map"><b>3</b> map.jinja</button>
+          <button class="sb-step" type="button" data-step="beacon"><b>4</b> Beacons</button>
+          <button class="sb-step" type="button" data-step="reactor"><b>5</b> Reactor</button>
+          <button class="sb-step" type="button" data-step="qwen">Ask Qwen</button>
+        </div>
+        <div class="sb-body">
+          <div id="sb-pane" class="sb-pane"></div>
+          <div class="sb-editor">
+            <div class="sb-file">
+              <span id="sb-path" class="mono">No file open</span>
+              <span id="sb-url" class="hint mono"></span>
+            </div>
+            <textarea id="sb-text" class="sb-text" spellcheck="false" wrap="off" placeholder="Open a file on the left, or build one with the steps above. What you build lands here first, so you can read and change it before it is saved."></textarea>
+            <div class="sb-actions">
+              <button id="sb-save" class="btn btn-primary" type="button" disabled>Save to the master</button>
+              <button id="sb-check" class="btn" type="button" disabled title="The minion reads the state file without running it. Finds YAML and Jinja mistakes.">Check</button>
+              <button id="sb-dry" class="btn" type="button" disabled title="Shows what the state would change. Changes nothing.">Dry run</button>
+              <button id="sb-apply" class="btn" type="button" disabled>Apply</button>
+            </div>
+            <div id="sb-note" class="meta"></div>
+            <div id="sb-result"></div>
           </div>
         </div>
       </div>
@@ -175,5 +214,6 @@
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
   <script src="/app.js"></script>
+  <script src="/builder.js"></script>
 </body>
 </html>

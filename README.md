@@ -108,6 +108,8 @@ user-data it was given (passwords hidden) and the end of its output log.
   function `cmd.run`, arguments `'ls -la /srv/salt'`.
 - **States**: lists the states in `/srv/salt` on the master, shows the file,
   and runs a dry run (`test=True`) or applies the state to the minion.
+- **State Builder**: builds state files, map.jinja, beacon and reactor files
+  step by step, and keeps source files in the right folders (see below).
 - **Keys**: accepted, waiting and rejected minion keys.
 - **Terminals**: shells on either VM, in the page.
 - **Cloud-init**: what cloud-init did on each VM (see above).
@@ -119,9 +121,9 @@ user-data it was given (passwords hidden) and the end of its output log.
 - **Git**: source control for `/srv/salt` on the master (see below).
 - **Assistant**: plain-language requests through a local Lemonade model (see below).
 
-To write your own state, open a Root terminal on the master, create
-`/srv/salt/<name>.sls` (or `/srv/salt/<name>/init.sls`), then press Reload on
-the States tab.
+To write your own state, use the State Builder tab. You can also do it by
+hand: open a Root terminal on the master, create `/srv/salt/<name>.sls` (or
+`/srv/salt/<name>/init.sls`), then press Reload on the States tab.
 
 Two practice states are included: `labtest` (packages, a directory, a templated
 file) and `webserver` (nginx with a managed page and a watched service).
@@ -149,6 +151,77 @@ pull is what the master serves to the minion.
 VRMachine never asks for a Git password or token. A deploy key belongs to one
 repository and stays on the master VM, which is safer than keeping an account
 token in a lab whose root password is in a text file.
+
+## The State Builder
+
+The State Builder tab walks through the pieces of a Salt setup. Whatever you
+build lands in the editor on the right first. Nothing reaches the master until
+you press **Save to the master**, and nothing changes the minion until you
+press **Apply**.
+
+### Where things go on the master
+
+    /srv/salt/<formula>/init.sls       the states; applied as "<formula>"
+    /srv/salt/<formula>/map.jinja      values that differ per operating system
+    /srv/salt/<formula>/files/         source files copied as they are (HTML, scripts)
+                                       used in a state as salt://<formula>/files/<name>
+    /srv/salt/<formula>/templates/     source files with Jinja in them
+                                       used as salt://<formula>/templates/<name>
+    /srv/salt/beacons/<name>.sls       states that switch beacons on; applied as "beacons.<name>"
+    /srv/pillar/                       pillar: private data for minions
+    /srv/reactor/<name>.sls            reactor files
+    /etc/salt/master.d/reactor.conf    which event starts which reactor file
+
+A "formula" is one folder per thing you manage, for example `web`.
+
+### The steps
+
+1. **Folders and files**: create a formula (its folders are made for you), then
+   add source files. "Choose a file from this PC" loads a text file of up to
+   200 KB into the editor; Windows line ends are converted when it is saved.
+   The list shows every file with the `salt://` address a state uses for it.
+2. **States**: pick a state module and function, fill in its arguments, add
+   requisites (require, watch, onchanges) and add the state to the file. The
+   form and the documentation come from the **state library** (below), so they
+   match the Salt version on your minion.
+3. **map.jinja**: a table of values per operating system family. The import
+   line is added to your state file when you use a value such as
+   `{{ web.package }}`.
+4. **Beacons**: creates a state that switches a beacon on with
+   `beacon.present` (service, diskusage, memusage, load, inotify, or any other
+   beacon with its own settings). Apply it to the minion like any state.
+5. **Reactor**: describes what the master does when an event arrives, writes
+   the reactor file, and connects an event tag to it in `reactor.conf`.
+   salt-master must restart to read that file; VRMachine does it, and puts
+   the previous file back if the master does not start. "Send a test event"
+   fires your own event from the minion so you can watch the reaction on the
+   Event bus.
+
+Under the editor: **Check** lets the minion read the state file without
+running it (`state.show_sls`), which finds YAML and Jinja mistakes. **Dry run**
+shows what would change. **Apply** runs it.
+
+Files can only be saved under `/srv/salt`, `/srv/pillar` and `/srv/reactor`.
+If `/srv/salt` is connected to Git, everything you save shows up on the Git
+tab as a change to commit.
+
+### The state library, and how Qwen uses it
+
+"Load from the minion" asks the minion for every state module and function it
+offers, with their arguments and documentation (`sys.state_argspec` and
+`sys.state_doc`), and keeps the answer in `vrmachine/data/state-library.json`.
+Load it again after a Salt update.
+
+**Ask Qwen** drafts a state file, map.jinja, beacon state or reactor file from
+a description in plain words, or answers a question about states. The model is
+not retrained. With every request VRMachine gives it a short primer on how Salt
+files are written, plus the documentation of the state functions that fit the
+request, taken from the state library. A small model can only read a few pages
+at a time, so VRMachine picks them and shows you which ones it picked.
+
+A draft only lands in the editor. VRMachine warns when a draft uses a function
+the minion does not have. Read it, then Check and Dry run before you apply it:
+a local model can be wrong.
 
 ## The assistant (Lemonade and a Qwen model)
 
@@ -215,6 +288,7 @@ only runs the tests.
 | `salt/` | master VM (`/srv/salt`) | `top.sls` and the two practice states |
 | `vrmachine/` | Windows | The console: `server.js`, `lib/`, `public/`, tests (`npm test`) |
 | `vrmachine/scripts/git-states.py` | master VM | The Git helper; VRMachine sends it to the master each time it is needed |
+| `vrmachine/scripts/state-library.py` | master VM | Collects the minion's state functions for the State Builder; sent to the master when the library is loaded |
 
 VRMachine's libraries are included (also in the Git repository), so nothing is downloaded when it starts:
 ssh2 1.17.0 and ws 8.23.1 in `vrmachine/node_modules`, xterm.js 6.0.0 in

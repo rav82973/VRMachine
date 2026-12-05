@@ -22,6 +22,9 @@ const salt = require('./lib/salt');
 const events = require('./lib/events');
 const gitStates = require('./lib/gitstates');
 const assistant = require('./lib/assistant');
+const builder = require('./lib/statebuilder');
+const stateLibrary = require('./lib/statelibrary');
+const stateAssistant = require('./lib/stateassistant');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MIME = {
@@ -261,6 +264,91 @@ function createApp(options) {
     return { vm: target.name, status: status.trim(), userData: masked.trim(), log: String(log || '').trim() };
   }
 
+  // ---- State Builder --------------------------------------------------------
+  function builderLibrary() {
+    const library = stateLibrary.load(config);
+    return {
+      summary: stateLibrary.summary(library), catalog: stateLibrary.catalog(library),
+      minion: config.minionVm, beacons: builder.BEACONS, requisites: builder.REQUISITES,
+    };
+  }
+
+  function builderFunction(query) {
+    const info = stateLibrary.describe(stateLibrary.load(config), String(query.get('name') || ''));
+    if (!info) throw httpError(404, 'That state function is not in the state library. Load the library from the minion again if Salt was updated.');
+    return info;
+  }
+
+  // Turn a filled-in form into the text of a file. Nothing is saved here.
+  function builderRender(body) {
+    const spec = body.spec && typeof body.spec === 'object' ? body.spec : {};
+    const kind = String(body.kind || '');
+    if (kind === 'state') return builder.addState(body.current, spec);
+    if (kind === 'map') return { content: builder.renderMap(spec), path: `/srv/salt/${builder.checkFormula(spec.formula)}/map.jinja` };
+    if (kind === 'reactor') {
+      const content = builder.renderReactor(spec);
+      return { content, path: builder.checkPath(`/srv/reactor/${String(spec.file || spec.id || '').trim()}.sls`, true).path };
+    }
+    if (kind === 'beacon') {
+      const content = builder.renderBeacon(spec);
+      const beacon = String(spec.beacon);
+      return {
+        content,
+        path: builder.checkPath(`/srv/salt/beacons/${String(spec.name || beacon).trim()}.sls`, true).path,
+        tag: (builder.BEACONS[beacon] && builder.BEACONS[beacon].tag) || `salt/beacon/*/${beacon}/*`,
+      };
+    }
+    throw httpError(400, 'Unknown kind of file.');
+  }
+
+  // The values of an existing map.jinja, when the State Builder wrote it.
+  async function builderMap(query) {
+    const formula = builder.checkFormula(query.get('formula'));
+    try {
+      const file = await builder.readFile(ssh, await targetFor(config.masterVm), `/srv/salt/${formula}/map.jinja`);
+      return { exists: true, spec: builder.parseMap(file.content) };
+    } catch (err) {
+      if (err.status === 404) return { exists: false, spec: null };
+      throw err;
+    }
+  }
+
+  // Which beacons the minion can run, and which are switched on.
+  async function builderBeacons() {
+    const ask = async (fun) => {
+      const built = salt.runCommand({ target: config.minionVm, fun, args: ['return_yaml=False'], timeout: 20 });
+      const parsed = salt.parseResult(built.command, await onMaster(built.command, 50000));
+      return parsed.result ? parsed.result[config.minionVm] : null;
+    };
+    const available = await ask('beacons.list_available');
+    const active = await ask('beacons.list');
+    return {
+      minion: config.minionVm,
+      available: Array.isArray(available) ? available.map(String).sort() : [],
+      active: active && typeof active === 'object' && !Array.isArray(active) ? active : {},
+      answered: Array.isArray(available),
+    };
+  }
+
+  // Let the minion read a state file without running it: catches YAML and Jinja mistakes.
+  async function builderCheck(body) {
+    const name = builder.stateName(builder.checkPath(String(body.path || ''), true).path);
+    if (!name) throw httpError(400, 'Only state files (.sls under /srv/salt, except top.sls) can be checked this way.');
+    const built = salt.runCommand({ target: config.minionVm, fun: 'state.show_sls', args: [name], timeout: 30 });
+    const parsed = salt.parseResult(built.command, await onMaster(built.command, 70000));
+    const answer = parsed.result ? parsed.result[config.minionVm] : undefined;
+    if (Array.isArray(answer)) return { ok: false, state: name, command: built.command, errors: answer.map(String), states: [] };
+    if (answer && typeof answer === 'object') {
+      const states = Object.entries(answer).map(([id, low]) => {
+        const module = Object.keys(low || {}).find((key) => !key.startsWith('__')) || '';
+        const fun = Array.isArray(low[module]) ? low[module].find((item) => typeof item === 'string') : '';
+        return { id, fun: fun ? `${module}.${fun}` : module };
+      });
+      return { ok: true, state: name, command: built.command, errors: [], states };
+    }
+    return { ok: false, state: name, command: built.command, states: [], errors: [String(answer || parsed.stderr || parsed.raw || `${config.minionVm} did not answer.`).slice(0, 2000)] };
+  }
+
   const routes = {
     'GET /api/cloudinit': (body, query) => cloudInit(query),
     'GET /api/overview': () => overview(true),
@@ -285,6 +373,29 @@ function createApp(options) {
     'POST /api/assistant/learn': async () => assistant.summarize(await assistant.learn(ssh, await targetFor(config.masterVm), config)),
     'POST /api/assistant/ask': (body) => assistant.ask(config, body),
     'POST /api/assistant/explain': (body) => assistant.explain(config, body),
+    // State Builder: files and folders on the master, the state library, drafts from the model
+    'GET /api/builder/tree': async () => builder.tree(ssh, await targetFor(config.masterVm)),
+    'POST /api/builder/scaffold': async (body) => {
+      const target = await targetFor(config.masterVm);
+      const made = await builder.scaffold(ssh, target, body);
+      return Object.assign(await builder.tree(ssh, target), { formula: made.formula });
+    },
+    'GET /api/builder/file': async (body, query) => builder.readFile(ssh, await targetFor(config.masterVm), String(query.get('path') || '')),
+    'POST /api/builder/file': async (body) => builder.writeFile(ssh, await targetFor(config.masterVm), String(body.path || ''), body.content),
+    'GET /api/builder/library': () => builderLibrary(),
+    'POST /api/builder/library': async () => {
+      await stateLibrary.build(ssh, await targetFor(config.masterVm), config);
+      return builderLibrary();
+    },
+    'GET /api/builder/function': (body, query) => builderFunction(query),
+    'POST /api/builder/render': (body) => builderRender(body),
+    'GET /api/builder/map': (body, query) => builderMap(query),
+    'GET /api/builder/reactor': async () => builder.reactorConf(ssh, await targetFor(config.masterVm)),
+    'POST /api/builder/reactor': async (body) => builder.saveReactorConf(ssh, await targetFor(config.masterVm), body.mappings),
+    'GET /api/builder/beacons': () => builderBeacons(),
+    'POST /api/builder/check': (body) => builderCheck(body),
+    'POST /api/builder/draft': (body) => stateAssistant.draft(config, body),
+    'POST /api/builder/explain': (body) => stateAssistant.explain(config, body),
   };
 
   // ---- HTTP plumbing -------------------------------------------------------
