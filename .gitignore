@@ -1,0 +1,17 @@
+# Local settings: holds the lab passwords. Copy vrmachine.config.example.json to create it.
+vrmachine.config.json
+
+# The lab's SSH key pair, created by the build
+lab-ssh-key
+lab-ssh-key.pub
+
+# Logs and what the assistant learned about the lab
+setup-log.txt
+prereq-log.txt
+vrmachine/data/
+
+# Editor and system files
+.vscode/
+Thumbs.db
+.DS_Store
+__pycache__/

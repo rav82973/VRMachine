@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="vrm-token" content="__VRM_TOKEN__">
+  <title>VRMachine</title>
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <h1>VRMachine</h1>
+      <span class="brand-sub">Salt lab console</span>
+    </div>
+    <div class="topbar-right">
+      <span id="health" class="pill pill-muted">Checking the lab...</span>
+      <button id="refresh" class="btn" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="banner" class="banner" hidden></div>
+
+    <section class="lab" aria-label="Machines and network">
+      <article id="vm-master" class="vm"></article>
+      <div id="link" class="link"></div>
+      <article id="vm-minion" class="vm"></article>
+    </section>
+
+    <details id="checks" class="checks">
+      <summary>Network checks</summary>
+      <ul id="check-list" class="check-list"></ul>
+    </details>
+
+    <section class="bus" aria-label="Event bus">
+      <div class="bus-head">
+        <span class="panel-title">Event bus</span>
+        <span id="bus-status" class="pill pill-muted">Connecting...</span>
+        <span class="bus-spacer"></span>
+        <label class="inline">Show
+          <select id="bus-filter">
+            <option value="all">everything</option>
+            <option value="out">master to minion</option>
+            <option value="in">minion to master</option>
+          </select>
+        </label>
+        <button id="bus-ping" class="btn btn-small" type="button" title="Sends test.ping to all minions so you can watch the traffic">Send test.ping</button>
+        <button id="bus-pause" class="btn btn-small" type="button">Pause</button>
+        <button id="bus-clear" class="btn btn-small" type="button">Clear</button>
+      </div>
+      <div id="bus-list" class="bus-list" tabindex="0">
+        <div class="bus-empty">Events between the master and the minion appear here as they happen. Run a command, or press "Send test.ping".</div>
+      </div>
+    </section>
+
+    <section class="workbench" aria-label="Salt">
+      <div class="tabs" role="tablist">
+        <button class="tab is-active" type="button" role="tab" data-tab="commands">Commands</button>
+        <button class="tab" type="button" role="tab" data-tab="states">States</button>
+        <button class="tab" type="button" role="tab" data-tab="keys">Keys</button>
+        <button class="tab" type="button" role="tab" data-tab="git">Git</button>
+        <button class="tab" type="button" role="tab" data-tab="cloudinit">Cloud-init</button>
+        <button class="tab" type="button" role="tab" data-tab="assistant">Assistant</button>
+      </div>
+
+      <div id="tab-commands" class="tab-panel">
+        <form id="run-form" class="run-form" autocomplete="off">
+          <label>Target
+            <input id="run-target" type="text" value="*" spellcheck="false">
+          </label>
+          <label>Function
+            <input id="run-fun" type="text" value="test.ping" spellcheck="false" list="fun-list">
+          </label>
+          <label class="grow">Arguments
+            <input id="run-args" type="text" placeholder="for example: 'ls -la /srv/salt'" spellcheck="false">
+          </label>
+          <button id="run-go" class="btn btn-primary" type="submit">Run on master</button>
+        </form>
+        <datalist id="fun-list">
+          <option value="test.ping"></option>
+          <option value="test.version"></option>
+          <option value="cmd.run"></option>
+          <option value="grains.item"></option>
+          <option value="disk.usage"></option>
+          <option value="status.uptime"></option>
+          <option value="pkg.version"></option>
+          <option value="service.status"></option>
+          <option value="network.ip_addrs"></option>
+          <option value="state.apply"></option>
+        </datalist>
+        <div class="quick" id="quick"></div>
+        <div id="run-meta" class="meta"></div>
+        <pre id="run-output" class="output" tabindex="0">Results from the master show up here.</pre>
+      </div>
+
+      <div id="tab-states" class="tab-panel" hidden>
+        <div class="states">
+          <div class="state-list-wrap">
+            <div class="panel-title">States in /srv/salt <button id="states-reload" class="btn btn-small" type="button">Reload</button></div>
+            <ul id="state-list" class="state-list"></ul>
+          </div>
+          <div class="state-main">
+            <div class="state-actions">
+              <label>Apply to
+                <input id="state-target" type="text" spellcheck="false">
+              </label>
+              <button id="state-test" class="btn" type="button" disabled>Dry run</button>
+              <button id="state-apply" class="btn btn-primary" type="button" disabled>Apply state</button>
+            </div>
+            <div id="state-meta" class="meta"></div>
+            <div id="state-result"></div>
+            <div class="panel-title" id="state-file-title">Pick a state to see its file.</div>
+            <pre id="state-file" class="output output-file" tabindex="0"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div id="tab-keys" class="tab-panel" hidden>
+        <div class="panel-title">Minion keys on the master <button id="keys-reload" class="btn btn-small" type="button">Reload</button></div>
+        <div id="keys" class="keys"></div>
+        <p class="hint">Minions whose id matches <code>/etc/salt/autosign.conf</code> on the master are accepted without asking.</p>
+      </div>
+      <div id="tab-git" class="tab-panel" hidden>
+        <div class="panel-title">Source control for /srv/salt on the master <button id="git-reload" class="btn btn-small" type="button">Reload</button></div>
+        <div id="git-message" class="meta"></div>
+        <div id="git-body"></div>
+      </div>
+
+      <div id="tab-cloudinit" class="tab-panel" hidden>
+        <div class="panel-title">What cloud-init did when each VM was created</div>
+        <div class="git-row" id="ci-pick"></div>
+        <p class="hint">cloud-init runs once, when a VM is created. To change it, edit the files in the kit's <code>cloud-init</code> folder and run <code>4-Rebuild-Lab.cmd</code>, which deletes and recreates the VMs.</p>
+        <div class="panel-title">Status</div>
+        <pre id="ci-status" class="output output-file" tabindex="0">Pick a machine.</pre>
+        <div class="panel-title ci-gap">User-data it was given (passwords hidden)</div>
+        <pre id="ci-userdata" class="output output-file" tabindex="0"></pre>
+        <div class="panel-title ci-gap">Output log (last lines)</div>
+        <pre id="ci-log" class="output output-file" tabindex="0"></pre>
+      </div>
+
+      <div id="tab-assistant" class="tab-panel" hidden>
+        <div class="assistant-head">
+          <span id="ai-status" class="pill pill-muted">Looking for Lemonade...</span>
+          <label class="inline">Model
+            <select id="ai-model"></select>
+          </label>
+          <label class="inline check"><input id="ai-auto" type="checkbox" checked> Run read-only commands without asking</label>
+        </div>
+        <details id="ai-knows" class="ai-knows">
+          <summary>What the assistant knows about this lab</summary>
+          <ul id="ai-profile" class="ai-profile"></ul>
+          <button id="ai-learn" class="btn btn-small" type="button">Learn the lab</button>
+          <span class="hint">Collects the minions, their system facts and the state files, and gives them to the model with every request.</span>
+        </details>
+        <div id="ai-log" class="ai-log" tabindex="0"></div>
+        <form id="ai-form" class="ai-form" autocomplete="off">
+          <input id="ai-input" type="text" placeholder="Ask in plain words, for example: how much disk space is left on the minion?" spellcheck="true">
+          <button id="ai-send" class="btn btn-primary" type="submit">Ask</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="terminals" aria-label="Terminals">
+      <div class="tabs" id="term-tabs">
+        <span class="panel-title">Terminals</span>
+      </div>
+      <div id="term-empty" class="term-empty">Use "Terminal" or "Root terminal" on a machine to open a shell here.</div>
+      <div id="term-panes"></div>
+    </section>
+  </main>
+
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

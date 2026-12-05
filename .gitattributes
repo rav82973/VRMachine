@@ -1,0 +1,11 @@
+# Keep line endings stable on every machine: Linux scripts need LF, Windows launchers need CRLF.
+*.sh    text eol=lf
+*.sls   text eol=lf
+*.yaml  text eol=lf
+*.py    text eol=lf
+*.js    text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+*.ps1   text eol=lf
+*.cmd   text eol=crlf
+vrmachine/node_modules/** -text
