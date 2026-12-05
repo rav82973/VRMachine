@@ -23,7 +23,8 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\Setup-SaltLab.ps1 -Rebuild
-    Deletes the lab VMs (and the old one-VM "saltlab", if it exists) and builds
+    Deletes the lab VMs (also minions added in VRMachine, and the old one-VM
+    "saltlab", if it exists) and builds
     them again. Needed for cloud-init changes: cloud-init runs only at creation.
 #>
 [CmdletBinding()]
@@ -232,12 +233,33 @@ if ($Rebuild -and $TestOnly) {
 # --- Rebuild: delete the lab's VMs first ------------------------------------------
 
 if ($Rebuild) {
+    # Minions added from the VRMachine page are part of the lab too. VRMachine keeps their names in this file.
+    $extraFile = Join-Path $PSScriptRoot 'vrmachine\data\minions.json'
+    $extraNames = @()
+    if (Test-Path -LiteralPath $extraFile -PathType Leaf) {
+        try {
+            $registry = [IO.File]::ReadAllText($extraFile) | ConvertFrom-Json
+            foreach ($item in @($registry.minions)) {
+                $extraName = "$($item.name)"
+                if ($extraName -match '^[a-z][a-z0-9-]*[a-z0-9]$' -and $extraName -ne $master -and $extraName -ne $minion) {
+                    $extraNames += $extraName
+                }
+            }
+        }
+        catch {
+            Write-Host "Could not read $extraFile, so added minions are not deleted: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
     # 'saltlab' is the VM of the earlier one-VM version of this kit.
-    foreach ($name in @($master, $minion, 'saltlab')) {
+    foreach ($name in (@($master, $minion, 'saltlab') + $extraNames)) {
         if (Get-Vm -Name $name) {
             Write-Step "Deleting the VM '$name'"
             Invoke-Multipass @('delete', '--purge', $name)
         }
+    }
+    if ($extraNames.Count -gt 0) {
+        # The new master does not know these minions, so the list starts empty again.
+        [IO.File]::WriteAllText($extraFile, "{`"minions`": []}`n", (New-Object System.Text.UTF8Encoding($false)))
     }
 }
 

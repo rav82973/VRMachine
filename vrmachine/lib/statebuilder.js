@@ -8,11 +8,13 @@
 //   /srv/salt/<formula>/files/          source files as they are (HTML, scripts)   -> salt://<formula>/files/...
 //   /srv/salt/<formula>/templates/      source files with Jinja in them            -> salt://<formula>/templates/...
 //   /srv/salt/beacons/<name>.sls        states that switch beacons on              -> state name "beacons.<name>"
+//   /srv/salt/orch/<name>.sls           orchestration files, run on the master     -> salt-run state.orchestrate orch.<name>
 //   /srv/pillar/                        pillar data
 //   /srv/reactor/<name>.sls             reactor files
 //   /etc/salt/master.d/reactor.conf     which event starts which reactor file
 
 const { sq } = require('./salt');
+const beaconModule = require('./beaconmodule');
 
 const ROOTS = [
   { id: 'states', path: '/srv/salt', label: 'States and source files. Everything here is reachable as salt://...' },
@@ -57,7 +59,7 @@ function checkPath(value, wantFile) {
 function checkFormula(value) {
   const name = String(value || '');
   if (!FORMULA.test(name)) throw bad('A formula name starts with a lowercase letter and uses only lowercase letters, digits and underscores, for example "web" or "app_server".');
-  if (name === 'beacons' || name === 'top') throw bad(`"${name}" is used by the State Builder itself. Pick another name.`);
+  if (name === 'beacons' || name === 'top' || name === 'orch') throw bad(`"${name}" is used by the State Builder itself. Pick another name.`);
   return name;
 }
 
@@ -388,6 +390,65 @@ function absolutePath(value) {
   return text;
 }
 
+// A list of text values as one setting of a beacon: "    - name:" and one "      - value" per line.
+function textList(name, items) {
+  return [`    - ${name}:`].concat(items.map((item) => `      - ${scalar(item, 'text')}`)).join('\n');
+}
+
+function folderList(value, what) {
+  const items = (Array.isArray(value) ? value : lines(value)).map((item) => String(item).trim()).filter(Boolean);
+  if (items.length > 30) throw bad(`${what}: that is more than 30 folders.`);
+  for (const item of items) {
+    if (!/^\/[A-Za-z0-9_\/.@+*-]*$/.test(item)) {
+      throw bad(`${what}: "${item}" is not a folder VRMachine can use. Start with / and use letters, digits, dots, dashes and underscores; * stands for any name.`);
+    }
+  }
+  return [...new Set(items)];
+}
+
+// The settings of the anomaly_watch beacon (it comes with VRMachine), from the form in step 4.
+const ANOMALY_CHECKS = ['logins', 'browsing', 'scripts', 'connections'];
+function anomalySettings(settings) {
+  const asked = Array.isArray(settings.checks) ? settings.checks.map(String) : ANOMALY_CHECKS;
+  const checks = ANOMALY_CHECKS.filter((name) => asked.includes(name));
+  if (!checks.length) throw bad('Tick at least one thing for the beacon to watch.');
+  const out = [textList('checks', checks)];
+  if (checks.includes('logins')) {
+    const users = String(settings.known_users === undefined || settings.known_users === null ? '' : settings.known_users).split(/[\s,]+/).filter(Boolean);
+    for (const user of users) {
+      if (!/^[a-z_][a-z0-9_.-]{0,31}\$?$/i.test(user)) throw bad(`"${user}" is not a user name.`);
+    }
+    if (users.length) out.push(textList('known_users', [...new Set(users)]));
+    if (settings.allow_root_login === true) out.push('    - allow_root_login: True');
+    const hours = String(settings.work_hours || '').replace(/\s+/g, '');
+    if (hours) {
+      const found = /^([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$/.test(hours);
+      const [from, to] = hours.split('-');
+      if (!found || from === to) throw bad('Write the working hours as two times, for example 07:00-19:00.');
+      out.push(`    - work_hours: ${quote(hours)}`);
+    }
+  }
+  if (checks.includes('browsing')) {
+    const folders = folderList(settings.watch_dirs, 'Folders to watch');
+    if (!folders.length) throw bad('Name at least one folder whose listing should be reported, for example /root.');
+    out.push(textList('watch_dirs', folders));
+  }
+  if (checks.includes('scripts')) {
+    const folders = folderList(settings.script_dirs, 'Folders to search for scripts');
+    if (!folders.length) throw bad('Name at least one folder to search for new scripts, for example /tmp.');
+    out.push(textList('script_dirs', folders));
+  }
+  if (checks.includes('connections')) {
+    const ports = String(settings.allowed_ports === undefined || settings.allowed_ports === null ? '' : settings.allowed_ports).split(/[\s,]+/).filter(Boolean);
+    for (const port of ports) {
+      if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw bad(`"${port}" is not a port number.`);
+    }
+    const numbers = [...new Set(ports.map(Number))].sort((a, b) => a - b);
+    out.push(numbers.length ? ['    - allowed_ports:'].concat(numbers.map((port) => `      - ${port}`)).join('\n') : '    - allowed_ports: []');
+  }
+  return out;
+}
+
 // A state that switches one beacon on with beacon.present (and saves it, so it survives a restart).
 function renderBeacon(spec) {
   const beacon = String(spec.beacon || '').trim();
@@ -422,6 +483,8 @@ function renderBeacon(spec) {
       out.push(`        ${span}:`, `          - ${pair[0]}`, `          - ${pair[1]}`);
     }
     out.push(`    - onchangeonly: ${settings.onchangeonly === false ? 'False' : 'True'}`);
+  } else if (beacon === 'anomaly_watch') {
+    out.push(...anomalySettings(settings));
   } else if (beacon === 'inotify') {
     const files = lines(settings.files).map((item) => item.trim()).filter(Boolean);
     if (!files.length) throw bad('Name at least one file or folder to watch.');
@@ -443,7 +506,27 @@ function renderBeacon(spec) {
     if (!/^\d{1,6}$/.test(String(settings.interval).trim())) throw bad('The interval is a number of seconds.');
     out.push(`    - interval: ${String(settings.interval).trim()}`);
   }
+  // Salt 3008 cannot add a beacon that has no settings at all: beacons.add waits a minute and then fails.
+  if (out.length === 2) throw bad('Give the beacon at least one setting. The interval is enough, for example 10.');
   const tag = (BEACONS[beacon] && BEACONS[beacon].tag) || `salt/beacon/*/${beacon}/*`;
+  if (spec.custom || beaconModule.isBundled(beacon)) {
+    // A beacon that is not part of Salt: its Python is fetched first, so the state also works on a minion that never had it.
+    return [
+      beaconModule.isBundled(beacon) ? `{#- Switches the "${beacon}" beacon on, which comes with VRMachine. Made with the State Builder.`
+        : `{#- Switches your own beacon "${beacon}" on. Made with the State Builder in VRMachine.`,
+      `    Its Python lives on the master in /srv/salt/_beacons/${beacon}.py. The first state below fetches it,`,
+      '    so this file also works on a minion that has never seen the module.',
+      `    Apply it to a minion:  salt '<minion>' state.apply beacons.${name}`,
+      `    The minion then sends events to the master with the tag  ${tag.replace('*', '<minion id>')}`,
+      '    A reactor can act on them. -#}',
+      `beacon_${name}_module:`,
+      '  saltutil.sync_beacons:',
+      '    - saltenv: base',
+      '',
+      `beacon_${name}:`,
+      '  beacon.present:',
+    ].concat(out, ['    - require:', `      - saltutil: beacon_${name}_module`]).join('\n') + '\n';
+  }
   return [
     `{#- Switches the "${beacon}" beacon on. Made with the State Builder in VRMachine.`,
     `    Apply it to a minion:  salt '<minion>' state.apply beacons.${name}`,
@@ -452,6 +535,174 @@ function renderBeacon(spec) {
     `beacon_${name}:`,
     '  beacon.present:',
   ].concat(out).join('\n') + '\n';
+}
+
+// ---- orchestration --------------------------------------------------------------------------------
+const TARGET_TYPES = ['glob', 'list', 'grain', 'pillar', 'pcre', 'compound', 'nodegroup'];
+const RELATIONS = { require: 'require', onfail: 'onfail', onchanges: 'onchanges' };
+
+function splitArgs(value) {
+  const positional = [];
+  const named = [];
+  for (const line of lines(value).map((item) => item.trim()).filter(Boolean)) {
+    const cut = line.indexOf('=');
+    if (cut > 0 && NAME.test(line.slice(0, cut).trim())) named.push({ name: line.slice(0, cut).trim(), value: line.slice(cut + 1).trim() });
+    else positional.push(line);
+  }
+  return { positional, named };
+}
+
+function targetLines(step) {
+  const type = String(step.targetType || 'glob');
+  if (!TARGET_TYPES.includes(type)) throw bad('Unknown kind of target.');
+  const target = String(step.target || '').trim();
+  if (!target || /[\r\n]/.test(target)) throw bad(`Step "${step.id}": say which minions it is for, for example * or web1.`);
+  const out = [];
+  if (type === 'list') {
+    const names = target.split(',').map((item) => item.trim()).filter(Boolean);
+    out.push('    - tgt:', ...names.map((item) => `      - ${scalar(item, 'text')}`), '    - tgt_type: list');
+  } else {
+    out.push(`    - tgt: ${scalar(target, 'text')}`);
+    if (type !== 'glob') out.push(`    - tgt_type: ${type}`);
+  }
+  return out;
+}
+
+// An orchestration file: steps the master carries out in order, on the minions it names.
+// spec: { name, steps: [{ id, kind, target, targetType, sls, highstate, batch, fun, args, tag, ids, timeout, relation }] }
+function renderOrchestration(spec) {
+  const name = String(spec.name || '').trim();
+  if (!/^[a-z][a-z0-9_]{0,39}$/.test(name)) throw bad('Give the orchestration a name in lowercase letters, digits and underscores, for example deploy.');
+  const steps = (Array.isArray(spec.steps) ? spec.steps : []).filter((step) => step && String(step.id || '').trim());
+  if (!steps.length) throw bad('Add at least one step.');
+  const seen = new Set();
+  const blocks = [];
+  let previous = '';
+  for (const step of steps) {
+    const id = String(step.id).trim();
+    if (!NAME.test(id)) throw bad(`"${id}" cannot be used as a step name. Use letters, digits and underscores, for example update_web.`);
+    if (seen.has(id)) throw bad(`Two steps are called "${id}". Every step needs its own name.`);
+    seen.add(id);
+    const out = [];
+    let fun;
+    if (step.kind === 'state') {
+      fun = 'salt.state';
+      out.push(...targetLines(step));
+      const names = String(step.sls || '').split(/[\s,]+/).filter(Boolean);
+      if (step.highstate) {
+        out.push('    - highstate: True');
+      } else {
+        if (!names.length) throw bad(`Step "${id}": name the state to apply, for example web, or tick highstate.`);
+        if (names.some((item) => !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(item))) throw bad(`Step "${id}": state names use letters, digits, dots, dashes and underscores.`);
+        out.push('    - sls:', ...names.map((item) => `      - ${item}`));
+      }
+      const batch = String(step.batch || '').trim();
+      if (batch) {
+        if (!/^\d{1,4}%?$/.test(batch)) throw bad(`Step "${id}": "at a time" is a number such as 1, or a percentage such as 25%.`);
+        out.push(`    - batch: ${batch.endsWith('%') ? quote(batch) : batch}`);
+      }
+    } else if (step.kind === 'function' || step.kind === 'runner') {
+      fun = step.kind === 'function' ? 'salt.function' : 'salt.runner';
+      const call = String(step.fun || '').trim();
+      if (!FUNCTION.test(call)) throw bad(`Step "${id}": enter the function to run, for example ${step.kind === 'function' ? 'service.restart' : 'state.orchestrate'}.`);
+      out.push(`    - name: ${call}`);
+      const args = splitArgs(step.args);
+      if (step.kind === 'function') {
+        out.push(...targetLines(step));
+        if (args.positional.length) out.push('    - arg:', ...args.positional.map((item) => `      - ${scalar(item, 'auto')}`));
+        if (args.named.length) out.push('    - kwarg:', ...args.named.map((item) => `        ${item.name}: ${scalar(item.value, 'auto')}`));
+      } else {
+        if (args.positional.length) out.push('    - arg:', ...args.positional.map((item) => `      - ${scalar(item, 'auto')}`));
+        for (const item of args.named) out.push(renderArg({ name: item.name, value: item.value, type: 'auto' }));
+      }
+    } else if (step.kind === 'wait') {
+      fun = 'salt.wait_for_event';
+      const tag = String(step.tag || '').trim();
+      if (!EVENT_TAG.test(tag)) throw bad(`Step "${id}": enter the event tag to wait for, for example salt/minion/*/start.`);
+      const ids = String(step.ids || '').split(/[\s,]+/).filter(Boolean);
+      if (!ids.length) throw bad(`Step "${id}": name the minions to wait for.`);
+      out.push(`    - name: ${scalar(tag, 'text')}`, '    - id_list:', ...ids.map((item) => `      - ${scalar(item, 'text')}`));
+      const timeout = String(step.timeout || '').trim();
+      if (timeout) {
+        if (!/^\d{1,6}$/.test(timeout)) throw bad(`Step "${id}": the time limit is a number of seconds.`);
+        out.push(`    - timeout: ${timeout}`);
+      }
+    } else {
+      throw bad(`Step "${id}": pick what the step does.`);
+    }
+    const relation = String(step.relation || '');
+    if (relation && relation !== 'none') {
+      if (!RELATIONS[relation]) throw bad(`Step "${id}": unknown link to the step before it.`);
+      if (!previous) throw bad(`Step "${id}" is the first step, so it cannot depend on a step before it.`);
+      out.push(`    - ${relation}:`, `      - salt: ${previous}`);
+    }
+    blocks.push([`${id}:`, `  ${fun}:`].concat(out).join('\n'));
+    previous = id;
+  }
+  return [
+    `{#- Orchestration "${name}", made with the State Builder in VRMachine.`,
+    '    It runs on the master and tells the minions what to do, step by step.',
+    `    Run it:    salt-run state.orchestrate orch.${name}`,
+    `    Dry run:   salt-run state.orchestrate orch.${name} test=True -#}`,
+  ].join('\n') + '\n' + blocks.join('\n\n') + '\n';
+}
+
+// Turn what "salt-run --out=json state.orchestrate ..." printed into a list of steps.
+function parseOrchestration(stdout) {
+  let data;
+  const text = String(stdout || '');
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    try {
+      data = start !== -1 && end > start ? JSON.parse(text.slice(start, end + 1)) : null;
+    } catch (inner) {
+      data = null;
+    }
+  }
+  if (!data || typeof data !== 'object') return { parsed: false, steps: [], errors: [] };
+  if (data.data && typeof data.data === 'object' && 'outputter' in data) data = data.data;
+  const keys = Object.keys(data);
+  let body = keys.length === 1 ? data[keys[0]] : data;    // the single key is the master's own ID
+  if (typeof body === 'string') return { parsed: true, steps: [], errors: [body] };
+  if (Array.isArray(body)) return { parsed: true, steps: [], errors: body.map(String) };
+  if (!body || typeof body !== 'object') return { parsed: false, steps: [], errors: [] };
+  const steps = [];
+  for (const [key, value] of Object.entries(body)) {
+    if (!value || typeof value !== 'object') continue;
+    if (key.includes('_|-')) {    // the result of a step that ran
+      const [module, id, , fun] = key.split('_|-');
+      const step = {
+        id: value.__id__ || id, fun: `${module}.${fun}`, result: value.result === undefined ? null : value.result,
+        comment: String(value.comment || ''), order: Number(value.__run_num__) || 0, minions: [],
+      };
+      const perMinion = value.changes && value.changes.ret && typeof value.changes.ret === 'object' ? value.changes.ret : null;
+      if (perMinion) {
+        for (const [minion, answer] of Object.entries(perMinion)) {
+          if (answer && typeof answer === 'object' && !Array.isArray(answer) && Object.values(answer).some((item) => item && typeof item === 'object' && 'result' in item)) {
+            const results = Object.values(answer).filter((item) => item && typeof item === 'object' && 'result' in item);
+            step.minions.push({
+              name: minion,
+              text: `${results.filter((item) => item.result === false).length} failed, ${results.filter((item) => item.result !== false && item.changes && Object.keys(item.changes).length).length} changed, ${results.length} states`,
+              failed: results.some((item) => item.result === false),
+            });
+          } else {
+            const shown = typeof answer === 'string' ? answer : JSON.stringify(answer);
+            step.minions.push({ name: minion, text: String(shown).slice(0, 300), failed: answer === false });
+          }
+        }
+      }
+      steps.push(step);
+    } else {    // orchestrate_show_sls: what the file holds, nothing has run
+      const module = Object.keys(value).find((name) => !name.startsWith('__')) || '';
+      const fun = Array.isArray(value[module]) ? value[module].find((item) => typeof item === 'string') : '';
+      steps.push({ id: key, fun: fun ? `${module}.${fun}` : module, result: null, comment: '', order: steps.length, minions: [] });
+    }
+  }
+  steps.sort((a, b) => a.order - b.order);
+  return { parsed: true, steps, errors: [] };
 }
 
 // ---- work on the master ------------------------------------------------------------------------------
@@ -561,5 +812,6 @@ module.exports = {
   ROOTS, REACTOR_CONF, MAX_FILE, BEACONS, REQUISITES, TYPES,
   checkPath, checkFormula, saltUrl, stateName, scalar, renderArg, renderState, addState, formulaStub,
   renderMap, parseMap, renderReactor, renderReactorConf, parseReactorConf, checkMappings, renderBeacon,
+  renderOrchestration, parseOrchestration, TARGET_TYPES,
   tree, scaffold, readFile, writeFile, reactorConf, saveReactorConf,
 };

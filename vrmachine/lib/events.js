@@ -39,6 +39,18 @@ function describe(tag, data) {
     direction = 'in';
     kind = 'start';
     summary = `${minion || 'a minion'} started`;
+  } else if ((match = /^salt\/beacon\/([^/]+)\/([^/]+)\/(.*)$/.exec(tag))) {
+    // salt/beacon/<minion>/<beacon>/<what the beacon added>, for example .../site_down/failed
+    direction = 'in';
+    kind = 'beacon';
+    minion = minion || match[1];
+    summary = `beacon ${match[2]} on ${match[1]}${match[3] ? ': ' + match[3] : ' reported'}`;
+    // A beacon may say in one line what it found (the anomaly_watch beacon does). That line comes first:
+    // the row is short, and the tag next to it already names the minion and the kind of finding.
+    if (typeof d.summary === 'string' && d.summary.trim()) {
+      const level = typeof d.severity === 'string' && /^[a-z]{1,10}$/.test(d.severity) ? ` (${d.severity})` : '';
+      summary = `${match[2]}${level}: ${d.summary.trim().slice(0, 300)}`;
+    }
   } else if (/^salt\/beacon\//.test(tag)) {
     direction = 'in';
     kind = 'beacon';

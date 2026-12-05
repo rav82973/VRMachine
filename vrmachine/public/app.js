@@ -49,7 +49,7 @@
     return data;
   }
 
-  const state = { overview: null, network: null, busyVm: {}, selectedState: null };
+  const state = { overview: null, network: null, busyVm: {}, selectedState: null, pings: {}, minionJobSeen: null };
 
   // ---- machines -----------------------------------------------------------------
   function loginUser() {
@@ -61,8 +61,8 @@
     return el('span', { class: 'pill ' + kind }, vm.state);
   }
 
-  function renderVm(vm) {
-    const box = $(vm.role === 'master' ? '#vm-master' : '#vm-minion');
+  function renderVm(vm, into) {
+    const box = into || $(vm.role === 'master' ? '#vm-master' : '#vm-minion');
     const running = vm.state === 'Running';
     const busy = state.busyVm[vm.name];
     const act = (label, action, extra) => el('button', {
@@ -79,8 +79,10 @@
         el('dt', null, 'IP address'), el('dd', null, vm.ipv4[0] || '-'),
         el('dt', null, 'System'), el('dd', null, vm.release || '-'),
         el('dt', null, 'Service'), el('dd', null, vm.role === 'master' ? 'salt-master' : 'salt-minion')),
-      vm.exists ? null : el('p', { class: 'hint' }, 'This VM has not been created. Run 2-Build-Lab.cmd.'),
+      vm.exists ? null : el('p', { class: 'hint' }, vm.extra ? 'This VM no longer exists in Multipass.' : 'This VM has not been created. Run 2-Build-Lab.cmd.'),
+      vm.extra ? el('div', { class: 'meta', id: 'ping-' + vm.name }, state.pings[vm.name] || '') : null,
       el('div', { class: 'vm-actions' },
+        vm.extra ? el('button', { class: 'btn', type: 'button', disabled: !running, title: 'Ask the master whether this minion answers', onclick: () => pingMinion(vm.name) }, 'Ping') : null,
         loginUser() === 'root' ? null
           : el('button', { class: 'btn btn-primary', type: 'button', disabled: !running, title: `Log in as ${loginUser()}`, onclick: () => openTerminal(vm.name, false) }, 'Terminal'),
         el('button', { class: 'btn' + (loginUser() === 'root' ? ' btn-primary' : ''), type: 'button', disabled: !running, onclick: () => openTerminal(vm.name, true) }, 'Root terminal'),
@@ -88,13 +90,105 @@
         running ? act('Stop', 'stop', 'btn-danger') : null));
   }
 
+  function minionNames() {
+    const view = state.overview;
+    if (!view) return ['salt-minion'];
+    return [view.minion.name].concat((view.extra || []).map((vm) => vm.name));
+  }
+
   function renderOverview() {
     const view = state.overview;
     if (!view) return;
     renderVm(view.master);
     renderVm(view.minion);
+    const extra = view.extra || [];
+    $('#minion-none').hidden = extra.length > 0;
+    fill($('#minion-cards'), extra.map((vm) => {
+      const card = el('article', { class: 'vm vm-extra' });
+      renderVm(vm, card);
+      return card;
+    }));
+    fill($('#minion-names'), ['*'].concat(minionNames()).map((name) => el('option', { value: name }, name === '*' ? 'all minions' : null)));
     showBanner(view.error);
     if (!$('#state-target').value) $('#state-target').value = view.minion.name;
+    if (window.VRMBuilder) window.VRMBuilder.minionsChanged();
+  }
+
+  // ---- more minions -------------------------------------------------------------
+  async function pingMinion(name) {
+    state.pings[name] = 'Asking the master...';
+    renderOverview();
+    try {
+      const data = await api('/api/salt/run', { target: name, fun: 'test.ping', args: [], timeout: 10 });
+      state.pings[name] = data.result && data.result[name] === true ? 'Answers test.ping. The master has accepted its key.' : 'No answer to test.ping.';
+    } catch (err) {
+      state.pings[name] = err.message;
+    }
+    renderOverview();
+  }
+
+  let minionTimer = null;
+
+  function renderMinionJob(job) {
+    const box = $('#minion-job');
+    box.hidden = !job;
+    if (!job) return;
+    const marks = { done: 'OK', running: '...', failed: 'FAIL' };
+    const title = job.state === 'running' ? `Setting up ${job.name}. You can keep using the page.`
+      : job.state === 'done' ? `${job.name} is ready: an accepted minion that answers the master${job.result && job.result.system ? ' (' + job.result.system + ')' : ''}.`
+        : `${job.name} could not be finished.`;
+    const log = el('pre', { class: 'output minion-log' }, job.log.trim());
+    fill(box,
+      el('div', { class: 'minion-job-title ' + (job.state === 'failed' ? 'is-bad' : job.state === 'done' ? 'is-ok' : '') }, title),
+      el('ul', { class: 'check-list minion-steps' }, job.steps.map((step) =>
+        el('li', { class: step.state === 'done' ? 'is-ok' : step.state === 'failed' ? 'is-bad' : '' }, el('span', { class: 'mark' }, marks[step.state] || ''), el('span', null, step.text)))),
+      job.state === 'failed' ? el('p', { class: 'minion-error' }, job.error) : null,
+      job.state === 'failed' ? el('div', { class: 'vm-actions' },
+        el('button', { class: 'btn btn-primary', type: 'button', onclick: () => startMinion(job.name, job.release) }, 'Try again'),
+        el('span', { class: 'hint' }, 'If the VM was already created, trying again keeps it and only repeats the setup inside it.')) : null,
+      el('details', { open: job.state !== 'done' }, el('summary', null, 'Details'), log),
+      job.state !== 'running' ? el('button', { class: 'btn btn-small', type: 'button', onclick: () => { box.hidden = true; } }, 'Close') : null);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  async function watchMinionJob() {
+    clearTimeout(minionTimer);
+    let data;
+    try {
+      data = await api('/api/minions');
+    } catch (err) {
+      minionTimer = setTimeout(watchMinionJob, 4000);
+      return;
+    }
+    if (data.job && (data.job.state === 'running' || state.minionJobSeen === data.job.id)) renderMinionJob(data.job);
+    $('#minion-create').disabled = !!(data.job && data.job.state === 'running');
+    if (data.job && data.job.state === 'running') {
+      state.minionJobSeen = data.job.id;
+      minionTimer = setTimeout(watchMinionJob, 2000);
+    } else if (data.job && state.minionJobSeen === data.job.id) {
+      state.minionJobSeen = null;    // finished: show the new machine and check the lab once more
+      await refreshOverview();
+      if (data.job.state === 'done') pingMinion(data.job.name);
+    }
+  }
+
+  async function startMinion(name, release) {
+    $('#minion-create').disabled = true;
+    $('#minion-form-error').hidden = true;
+    try {
+      const data = await api('/api/minions', { name, release });
+      state.minionJobSeen = data.job ? data.job.id : null;
+      $('#minion-add').hidden = true;
+      $('#minion-name').value = '';
+      renderMinionJob(data.job);
+      refreshOverview();
+      minionTimer = setTimeout(watchMinionJob, 1500);
+    } catch (err) {
+      $('#minion-create').disabled = false;
+      $('#minion-add').hidden = false;
+      $('#minion-form-error').hidden = false;
+      $('#minion-form-error').textContent = err.message;
+    }
   }
 
   function showBanner(message) {
@@ -549,7 +643,7 @@
       el('button', { type: 'button', title: 'Show or hide the event data', onclick: () => { details.hidden = !details.hidden; } },
         el('span', { class: 'time' }, time),
         el('span', { class: 'dir dir-' + event.direction }, label),
-        el('span', { class: 'summary' }, event.summary || event.kind),
+        el('span', { class: 'summary', title: event.summary || event.kind }, event.summary || event.kind),
         el('span', { class: 'tag-name', title: event.tag }, event.tag)),
       details);
   }
@@ -685,7 +779,7 @@
   function renderCloudInitPicker() {
     const view = state.overview;
     if (!view) return;
-    fill($('#ci-pick'), [view.master, view.minion].map((vm) =>
+    fill($('#ci-pick'), [view.master, view.minion].concat(view.extra || []).map((vm) =>
       el('button', { class: 'btn', type: 'button', disabled: vm.state !== 'Running', onclick: () => loadCloudInit(vm.name) }, vm.name)));
   }
 
@@ -838,6 +932,7 @@
   window.VRM = {
     $, el, fill, api, showOutput, renderStateResult, showBanner, showTab,
     minion: () => (state.overview && state.overview.minion ? state.overview.minion.name : 'salt-minion'),
+    minions: minionNames,
   };
 
   // ---- start ----------------------------------------------------------------------------
@@ -864,9 +959,18 @@
   $('#bus-ping').addEventListener('click', () => {
     api('/api/salt/run', { target: '*', fun: 'test.ping', args: [], timeout: 10 }).catch((err) => showBanner(err.message));
   });
+  $('#minion-add-open').addEventListener('click', () => {
+    $('#minion-add').hidden = !$('#minion-add').hidden;
+    if (!$('#minion-add').hidden) $('#minion-name').focus();
+  });
+  $('#minion-add').addEventListener('submit', (event) => {
+    event.preventDefault();
+    startMinion($('#minion-name').value.trim(), $('#minion-release').value);
+  });
   renderQuick();
   renderNetwork();
   connectBus();
+  watchMinionJob();
   refreshOverview().then(refreshNetwork);
   setInterval(refreshNetwork, 60000);
 })();

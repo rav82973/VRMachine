@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const salt = require('./salt');
 const stateLibrary = require('./statelibrary');
+const knowledge = require('./saltknowledge');
 
 // Lemonade's OpenAI-compatible API. Newer versions listen on 13305, older ones on 8000.
 const DEFAULT_URLS = ['http://localhost:13305/api/v1', 'http://localhost:8000/api/v1'];
@@ -296,7 +297,15 @@ async function chat(server, model, messages, maxTokens) {
 // text from the state library in front of the model, so it can answer questions about them.
 function stateNotes(config, prompt) {
   const lib = stateLibrary.load(config);
-  if (!lib) return '';
+  let orchestration = '';
+  if (knowledge.concerns('orchestration', prompt)) {
+    const picked = knowledge.select('orchestration', prompt, { maxChars: 2200, maxSections: 2 });
+    orchestration = '\n\nNotes on orchestration (answer questions about it with action "none"; orchestration files are written and run in the State Builder tab):\n' + picked.text;
+  } else if (knowledge.concerns('beacons', prompt)) {
+    const picked = knowledge.select('beacons', prompt, { maxChars: 2200, maxSections: 2 });
+    orchestration = '\n\nNotes on beacons (answer questions about them with action "none"; beacon modules and beacon states are written in the State Builder tab, step 4):\n' + picked.text;
+  }
+  if (!lib) return orchestration;
   const named = [...new Set(String(prompt).toLowerCase().match(/[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*/g) || [])]
     .filter((name) => lib.functions[name]).slice(0, 3);
   const notes = [`\n\nState files are written in the State Builder tab. This minion offers ${Object.keys(lib.functions).length} state functions in ${Object.keys(lib.modules).length} modules.`];
@@ -304,7 +313,7 @@ function stateNotes(config, prompt) {
     notes.push('State functions the user named, as this minion documents them (answer questions about them with action "none"):');
     notes.push(named.map((name) => stateLibrary.card(lib, name, 500)).join('\n\n'));
   }
-  return notes.join('\n');
+  return notes.join('\n') + orchestration;
 }
 
 // Turn a plain-language request into { say, action, problem, model }.
