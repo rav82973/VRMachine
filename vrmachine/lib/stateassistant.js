@@ -9,6 +9,8 @@
 
 const assistant = require('./assistant');
 const library = require('./statelibrary');
+const knowledge = require('./saltknowledge');
+const beaconModule = require('./beaconmodule');
 
 const PRIMER = [
   'How Salt state files (SLS) work:',
@@ -70,6 +72,15 @@ const KINDS = {
       'Reactor files cannot use requisites, onlyif or unless. Keep it to one reaction.',
     ],
   },
+  orchestrate: {
+    label: 'orchestration file',
+    rules: [
+      'Write one complete Salt orchestration file. It runs on the master and tells minions what to do, step by step.',
+      'Every step is a block: an ID in lower case with underscores, then one of salt.state, salt.function, salt.runner, salt.wheel or salt.wait_for_event, then its arguments.',
+      'Use only the minions and the state names listed under "About this lab". Link the steps with "- require:" and "- salt: <ID>" so a failure stops what depends on it.',
+      'Do not put ordinary state functions such as pkg.installed in this file.',
+    ],
+  },
   beacon: {
     label: 'beacon state',
     rules: [
@@ -86,7 +97,23 @@ const KINDS = {
       '      - interval: 30',
     ],
   },
+  beaconmodule: {
+    label: 'custom beacon module (a Python file)',
+    rules: [
+      'Write one complete Python file: a custom Salt beacon module. A minion loads it and calls beacon(config) at every check. The file is Python, not YAML.',
+      'Start from the skeleton below. Keep every function and its name. Put the values the check needs in DEFAULTS, check them in validate(), and write the check in beacon().',
+      'beacon(config) returns a list of dictionaries: one per event, each with a short "tag" such as "found" or "gone". Return [] when there is nothing to report.',
+      'Report only a change: remember what the last check found in _last and compare. At the first check, remember and return [].',
+      'Use only the Python standard library, imported at the top of the file. No print, no time.sleep, no endless loop. A command gets a timeout of a few seconds.',
+    ],
+  },
 };
+
+// What the model starts from when it drafts a beacon module: the empty module, without its long introduction.
+function moduleSkeleton(name) {
+  return beaconModule.renderModule({ name, recipe: 'blank', settings: {} })
+    .replace(/^"""[\s\S]*?"""\n/, '').replace(/^# VRMachine-beacon: .*\n/m, '').replace(/^\n+/, '');
+}
 
 function fail(status, message) {
   const failure = new Error(message);
@@ -111,7 +138,8 @@ function parseDraft(raw) {
   return { say, content: fence[1].replace(/\s+$/, '') + '\n' };
 }
 
-function draftPrompt(kind, lib, shown, context) {
+function draftPrompt(kind, lib, shown, context, notes, extra) {
+  const more = extra || {};
   const parts = [
     `You write Salt files for a small lab (Salt ${lib ? lib.saltVersion : 'version unknown'}; the minion runs Ubuntu).`,
     `Task: write one ${KINDS[kind].label}.`,
@@ -122,9 +150,13 @@ function draftPrompt(kind, lib, shown, context) {
     KINDS[kind].rules.join('\n'),
   ];
   if (shown.length) parts.push('', 'Reference: the state functions that fit this request, as this minion documents them:', reference(lib, shown, 600));
-  if (context.length) parts.push('', 'About this formula:', context.join('\n'));
+  if (more.skeleton) parts.push('', 'Skeleton:', more.skeleton);
+  if (notes) parts.push('', more.notesTitle || 'Reference notes on orchestration:', notes);
+  if (context.length) parts.push('', kind === 'orchestrate' ? 'About this lab:' : kind === 'beaconmodule' ? 'About this beacon:' : 'About this formula:', context.join('\n'));
   return parts.filter((part) => part !== '').join('\n');
 }
+
+const ORCHESTRATION_STEPS = ['salt.state', 'salt.function', 'salt.runner', 'salt.wheel', 'salt.wait_for_event', 'salt.parallel_runners'];
 
 // Ask the model for a draft. Nothing is saved: the page shows the text for review.
 async function draft(config, body) {
@@ -139,7 +171,24 @@ async function draft(config, body) {
 
   const shown = kind === 'state' ? library.search(lib, prompt, 8) : (kind === 'beacon' && lib && lib.functions['beacon.present'] ? ['beacon.present'] : []);
   const context = [];
-  const formula = String(body.formula || '');
+  const topic = kind === 'orchestrate' ? 'orchestration' : kind === 'beaconmodule' ? 'beacons' : '';
+  const picked = topic ? knowledge.select(topic, prompt, { forDraft: true, maxChars: kind === 'orchestrate' ? 6400 : 5200 }) : { titles: [], text: '' };
+  const extra = {};
+  let moduleName = '';
+  if (kind === 'beaconmodule') {
+    moduleName = beaconModule.checkName(body.name);
+    extra.skeleton = moduleSkeleton(moduleName);
+    extra.notesTitle = 'Reference notes on beacon modules:';
+    context.push(`The beacon is called "${moduleName}". The file will be /srv/salt/_beacons/${moduleName}.py. Keep __virtualname__ = "${moduleName}".`);
+  }
+  if (kind === 'orchestrate') {
+    const names = (list) => (Array.isArray(list) ? list : []).filter((item) => typeof item === 'string' && /^[A-Za-z0-9_.-]{1,80}$/.test(item)).slice(0, 40);
+    const minionNames = names(body.minions);
+    const stateNames = names(body.states).filter((item) => !item.startsWith('orch.') && item !== 'top');
+    if (minionNames.length) context.push('Minions: ' + minionNames.join(', '));
+    if (stateNames.length) context.push('State files that exist (use these names with "- sls:"): ' + stateNames.join(', '));
+  }
+  const formula = kind === 'orchestrate' || kind === 'beaconmodule' ? '' : String(body.formula || '');
   if (formula && /^[a-z][a-z0-9_]*$/.test(formula)) {
     context.push(`The formula is called "${formula}"; its files live in /srv/salt/${formula}/ (salt://${formula}/...).`);
     const files = (Array.isArray(body.files) ? body.files : []).filter((item) => typeof item === 'string' && item.startsWith('salt://')).slice(0, 30);
@@ -150,20 +199,36 @@ async function draft(config, body) {
     }
   }
   const current = String(body.current || '').trim();
-  const messages = [{ role: 'system', content: draftPrompt(kind, lib, shown, context) }];
+  const messages = [{ role: 'system', content: draftPrompt(kind, lib, shown, context, picked.text, extra) }];
   messages.push({
     role: 'user',
     content: (current ? `The file as it is now:\n\`\`\`\n${current.slice(0, 4000)}\n\`\`\`\nChange or extend it as follows, and return the complete new file.\n\n` : '') + prompt + assistant.noThink(model),
   });
-  const raw = await assistant.chat(server, model, messages, 1500);
+  const raw = await assistant.chat(server, model, messages, kind === 'beaconmodule' ? 2200 : 1500);
   const parsed = parseDraft(raw);
   const warnings = [];
   if (!parsed.content) warnings.push('The model did not return a file. Its answer is shown as it came.');
   if (parsed.cutOff) warnings.push('The answer was cut off, so the file may be incomplete.');
   if (!lib && kind === 'state') warnings.push('The state library is not loaded, so the model had no reference text. Load it from the minion for better drafts.');
-  const unknown = parsed.content && kind !== 'map' ? library.unknownFunctions(lib, parsed.content) : [];
-  if (unknown.length) warnings.push(`It uses ${unknown.join(', ')}, which this minion does not have. Replace ${unknown.length > 1 ? 'them' : 'it'} before saving.`);
-  return { say: parsed.say, content: parsed.content, shown, warnings, model };
+  if (kind === 'orchestrate' && parsed.content) {
+    const used = [...new Set([...parsed.content.matchAll(/^\s{2,}([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\s*:/gim)].map((match) => match[1]))];
+    const made = used.filter((name) => name.startsWith('salt.') && !ORCHESTRATION_STEPS.includes(name));
+    const local = used.filter((name) => !name.startsWith('salt.'));
+    if (made.length) warnings.push(`It uses ${made.join(', ')}, which Salt does not have. The steps are ${ORCHESTRATION_STEPS.slice(0, 5).join(', ')}.`);
+    if (local.length) warnings.push(`It uses ${local.join(', ')} directly. In an orchestration file that would run on the master itself. Put it in a state file and call that with salt.state.`);
+    if (!used.length) warnings.push('No salt.* step was found in the draft.');
+  } else if (kind === 'beaconmodule') {
+    if (parsed.content) {    // a first look at the Python; "Check" in the editor asks Python on the master
+      const found = beaconModule.inspect(moduleName, parsed.content);
+      warnings.push(...found.errors, ...found.warnings);
+      if (!/^__virtualname__\s*=/m.test(parsed.content)) warnings.push(`The draft does not set __virtualname__. Add:  __virtualname__ = "${moduleName}"`);
+    }
+  } else {
+    const unknown = parsed.content && kind !== 'map' ? library.unknownFunctions(lib, parsed.content) : [];
+    if (unknown.length) warnings.push(`It uses ${unknown.join(', ')}, which this minion does not have. Replace ${unknown.length > 1 ? 'them' : 'it'} before saving.`);
+  }
+  const topicTitle = topic ? knowledge.TOPICS[topic].title : '';
+  return { say: parsed.say, content: parsed.content, shown: shown.concat(picked.titles.map((title) => `${topicTitle}: ${title}`)), warnings, model, name: moduleName };
 }
 
 // Answer a question about states in plain words, with the fitting reference text in front of the model.
@@ -174,16 +239,20 @@ async function explain(config, body) {
   const lib = library.load(config);
   const server = await assistant.discover(config);
   const model = assistant.pickModel(server.models, String(body.model || ''), config.llmModel);
-  const shown = library.search(lib, question, 5);
+  // A subject with written notes (orchestration, beacon modules) is answered from those notes.
+  const topic = ['orchestration', 'beacons'].find((id) => knowledge.concerns(id, question)) || '';
+  const picked = topic ? knowledge.select(topic, question, { maxChars: 4800, maxSections: 4 }) : { titles: [], text: '' };
+  const topicTitle = topic ? knowledge.TOPICS[topic].title : '';
+  const shown = topic ? [] : library.search(lib, question, 5);
   const system = [
-    'You explain Salt states to someone who is learning them. Answer in plain words, in at most eight sentences, and show one short example when it helps.',
+    'You explain Salt to someone who is learning it. Answer in plain words, in at most ten sentences, and show one short example when it helps.',
     'Rely on the reference below for function names and arguments. If the reference does not cover the question, say what you are unsure about.',
     '',
-    PRIMER,
+    topic ? `Reference notes on ${topic === 'orchestration' ? 'orchestration' : 'beacons and beacon modules'}:\n` + picked.text : PRIMER,
     shown.length ? '\nReference from this minion:\n' + reference(lib, shown, 900) : '',
   ].join('\n');
-  const answer = await assistant.chat(server, model, [{ role: 'system', content: system }, { role: 'user', content: question + assistant.noThink(model) }], 700);
-  return { say: assistant.stripThinking(answer), shown, model, libraryLoaded: !!lib };
+  const answer = await assistant.chat(server, model, [{ role: 'system', content: system }, { role: 'user', content: question + assistant.noThink(model) }], 800);
+  return { say: assistant.stripThinking(answer), shown: shown.concat(picked.titles.map((title) => `${topicTitle}: ${title}`)), model, libraryLoaded: !!lib };
 }
 
-module.exports = { draft, explain, parseDraft, draftPrompt, PRIMER, KINDS };
+module.exports = { draft, explain, parseDraft, draftPrompt, moduleSkeleton, PRIMER, KINDS, ORCHESTRATION_STEPS };

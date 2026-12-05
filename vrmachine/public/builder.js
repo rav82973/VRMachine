@@ -13,9 +13,15 @@
     file: null,          // { path, saved } - saved is the text on the master, or null for a file that is not there yet
     info: null,          // the state function shown in step 2
     lastValue: null,     // the value box that had the cursor last (chips insert text there)
+    drawn: 0,            // counts how often the left side was drawn
     reactorTag: '',      // handed from the beacon step to the reactor step
     beacons: null,
+    pickBeacon: '',      // the beacon to show when the beacon step is drawn next
+    askName: '',         // handed to the Ask Qwen step: the name of the file to draft
   };
+
+  const CUSTOM = '+custom';    // the "write your own" entry of the beacon list; cannot be a beacon's name
+  const BEACON_NAME = /^[a-z][a-z0-9_]{1,39}$/;
 
   // ---- small helpers -------------------------------------------------------------------------
   function saltUrl(path) {
@@ -94,10 +100,108 @@
       else if (editorText() !== file.saved) label += '   (changed - not saved yet)';
     }
     $('#sb-path').textContent = label;
-    $('#sb-url').textContent = !file ? '' : state ? `state name: ${state}` : saltUrl(file.path);
+    const orch = isOrchestration(file);
+    const module = beaconModuleName(file);
+    $('#sb-url').textContent = !file ? '' : module ? `your own beacon "${module}": ${saltUrl(file.path)}`
+      : orch ? `orchestration: salt-run state.orchestrate ${state}` : state ? `state name: ${state}` : saltUrl(file.path);
     $('#sb-save').disabled = !file;
-    for (const id of ['#sb-check', '#sb-dry', '#sb-apply']) $(id).disabled = !state;
-    $('#sb-apply').textContent = state ? `Apply to ${minion()}` : 'Apply';
+    $('#sb-save').classList.toggle('btn-primary', !module);    // for a beacon module, "Save and register" is the main button
+    $('#sb-check').disabled = !state && !module;
+    $('#sb-check').title = module ? 'Python on the master reads the module without running it. Finds syntax mistakes and missing functions.'
+      : 'The minion reads the state file without running it. Finds YAML and Jinja mistakes.';
+    for (const id of ['#sb-dry', '#sb-apply']) {
+      $(id).disabled = !state;
+      $(id).hidden = !!module;
+    }
+    $('#sb-register').hidden = !module;
+    $('#sb-clear').disabled = !file || !editorText();
+    $('#sb-apply').textContent = orch ? 'Run on the master' : 'Apply';
+    $('#sb-target-label').hidden = !state || orch;
+  }
+
+  // "/srv/salt/_beacons/site_down.py" -> "site_down": the Python of a beacon of your own
+  function beaconModuleName(file) {
+    const match = file ? /^\/srv\/salt\/_beacons\/([a-z][a-z0-9_]{1,39})\.py$/.exec(file.path) : null;
+    return match ? match[1] : '';
+  }
+
+  // An Undo button behind the note: puts back the text the editor held before the last action.
+  function offerUndo(path, text, after) {
+    $('#sb-note').append(' ', el('button', {
+      class: 'btn btn-small', type: 'button', id: 'sb-undo',
+      onclick: () => {
+        if (!sb.file || sb.file.path !== path) return note('Another file is open now, so the text was not put back.', true);
+        $('#sb-text').value = text;
+        refreshEditor();
+        note('The text is back.');
+        if (after) after();
+      },
+    }, 'Undo'));
+  }
+
+  // Empty the editor to start over. The file on the master is not touched, and Undo brings the text back.
+  function clearEditor() {
+    if (!sb.file || !editorText()) return;
+    const kept = { path: sb.file.path, text: editorText() };
+    const again = () => { if (sb.step === 'state' && sb.file && stateName(sb.file.path)) render(); };    // the state form counts the states in the editor
+    $('#sb-text').value = '';
+    $('#sb-result').replaceChildren();
+    refreshEditor();
+    note(sb.file.saved === null ? 'The editor is empty. Build the file again with the steps on the left.'
+      : 'The editor is empty. The file on the master stays as it is until you save.');
+    offerUndo(kept.path, kept.text, again);
+    again();
+    $('#sb-text').focus();
+  }
+
+  function isOrchestration(file) {
+    return !!file && stateName(file.path).startsWith('orch.');
+  }
+
+  // The minions a state can be applied to. Called again when a minion is added.
+  function minionsChanged() {
+    const select = $('#sb-target');
+    const keep = select.value;
+    const names = window.VRM.minions();
+    fill(select, names.map((name) => el('option', { value: name }, name)).concat(names.length > 1 ? [el('option', { value: '*' }, 'all minions')] : []));
+    select.value = names.includes(keep) || (keep === '*' && names.length > 1) ? keep : names[0];
+  }
+
+  function orchestrationResult(data) {
+    const box = $('#sb-result');
+    const words = { check: 'Checked', test: 'Dry run', run: 'Run' };
+    if (data.errors.length) {
+      return fill(box, el('div', { class: 'result-summary sb-bad' }, 'The master could not use this orchestration file:'), el('pre', { class: 'output is-error' }, data.errors.join('\n')));
+    }
+    const failed = data.steps.filter((step) => step.result === false).length;
+    const summary = data.mode === 'check'
+      ? `No mistakes found. "${data.name}" holds ${data.steps.length} step${data.steps.length === 1 ? '' : 's'}. Nothing was run.`
+      : `${words[data.mode]}: ${data.steps.length} step${data.steps.length === 1 ? '' : 's'}, ${failed} failed.${data.mode === 'test' ? ' Nothing was changed.' : ''}`;
+    const pill = (step) => {
+      if (data.mode === 'check') return el('span', { class: 'pill pill-muted' }, 'step');
+      if (step.result === false) return el('span', { class: 'pill pill-bad' }, 'failed');
+      if (step.result === null) return el('span', { class: 'pill pill-warn' }, 'would run');
+      return el('span', { class: 'pill pill-ok' }, 'ok');
+    };
+    fill(box,
+      el('div', { class: 'result-summary ' + (failed ? 'sb-bad' : 'sb-good') }, summary),
+      el('table', { class: 'results' },
+        el('thead', null, el('tr', null, el('th', null, 'Result'), el('th', null, 'Step'), el('th', null, 'Does'), el('th', null, 'Details'))),
+        el('tbody', null, data.steps.map((step) => el('tr', null,
+          el('td', null, pill(step)), el('td', { class: 'mono' }, step.id), el('td', { class: 'mono' }, step.fun),
+          el('td', null, step.comment, step.minions.filter((item) => item.text || item.failed).map((item) => el('div', { class: item.failed ? 'sb-bad' : 'hint' }, `${item.name}: ${item.text || 'failed'}`))))))));
+  }
+
+  async function orchestrate(mode) {
+    const words = { check: 'The master is reading the file...', test: 'Dry run of the orchestration on the master...', run: 'Running the orchestration. This can take a while...' };
+    note(words[mode]);
+    try {
+      const data = await api('/api/builder/orchestrate', { path: sb.file.path, mode });
+      note(data.command);
+      orchestrationResult(data);
+    } catch (err) {
+      note(err.message, true);
+    }
   }
 
   function mayLeave(path) {
@@ -149,9 +253,11 @@
       $('#sb-text').value = text;
       refreshEditor();
       let next = '';
-      if (saved.state) next = `Its state name is "${saved.state}". Next: Check, then Dry run.`;
+      if (saved.state && saved.state.startsWith('orch.')) next = `It runs on the master as "${saved.state}". Next: Check, then Dry run.`;
+      else if (saved.state) next = `Its state name is "${saved.state}". Next: Check, then Dry run.`;
       else if (saved.path.startsWith('/srv/reactor/')) next = 'Next: connect an event to it in step 5.';
       else if (saved.path.endsWith('/map.jinja')) next = 'Next: use its values in step 2.';
+      else if (beaconModuleName(saved)) next = 'The minions do not have it yet: press "Save and register on the minions".';
       else if (saved.url) next = `Use it in a state as ${saved.url}`;
       note(`Saved ${saved.path}. ${next}`);
       await loadTree();
@@ -169,12 +275,92 @@
     return save();
   }
 
+  // What the check of a beacon module found: mistakes, and things worth knowing.
+  function moduleFindings(data) {
+    return [data.errors.length ? el('ul', { class: 'sb-list sb-bad' }, data.errors.map((text) => el('li', null, text))) : null]
+      .concat(data.warnings.map((text) => el('p', { class: 'sb-warn' }, text)));
+  }
+
+  async function checkModule() {
+    const name = beaconModuleName(sb.file);
+    note('Python on the master is reading the module...');
+    try {
+      const data = await api('/api/builder/beacon-module/check', { name, content: editorText() });
+      note(`Read with Python ${data.python} on the master. Nothing was run or saved.`);
+      const used = ['__virtual__', 'validate', 'beacon'].filter((fun) => data.functions.includes(fun));
+      fill($('#sb-result'),
+        el('div', { class: 'result-summary ' + (data.ok ? 'sb-good' : 'sb-bad') }, data.ok
+          ? `No mistakes found. Salt will use ${used.map((fun) => fun + '()').join(', ')}.`
+          : 'Python found mistakes in this module:'),
+        moduleFindings(data));
+    } catch (err) {
+      note(err.message, true);
+    }
+  }
+
+  // What saving and registering a beacon module led to: which minions can run it now.
+  function registerResult(data, name, withNext) {
+    if (!data.saved) return [el('div', { class: 'result-summary sb-bad' }, 'Python found mistakes in this module:')].concat(moduleFindings(data));
+    const able = data.minions.filter((item) => item.available).length;
+    const many = data.minions.length === 1 ? '' : 's';
+    return [
+      el('div', { class: 'result-summary ' + (data.ok ? 'sb-good' : 'sb-bad') }, data.ok
+        ? `"${name}" is registered: ${able} of ${data.minions.length} minion${many} can run it.`
+        : `"${name}" is saved on the master, but ${data.minions.length - able} of ${data.minions.length} minion${many} cannot run it yet.`),
+      el('table', { class: 'results' },
+        el('thead', null, el('tr', null, el('th', null, 'Result'), el('th', null, 'Minion'), el('th', null, 'Details'))),
+        el('tbody', null, data.minions.map((item) => el('tr', null,
+          el('td', null, el('span', { class: 'pill ' + (item.available ? 'pill-ok' : 'pill-bad') }, item.available ? 'ready' : 'not ready')),
+          el('td', { class: 'mono' }, item.name), el('td', null, el('pre', null, item.note)))))),
+    ].concat(moduleFindings(data), data.ok && withNext ? [el('div', { class: 'git-row' },
+      el('button', { class: 'btn btn-primary', type: 'button', id: 'sb-switch-on', onclick: () => { sb.pickBeacon = name; go('beacon'); } }, 'Next: switch it on (create its beacon state)'),
+      el('span', { class: 'hint' }, `Its events will carry the tag ${data.tag.replace('*', '<minion>').replace('*', '<what happened>')}`))] : []);
+  }
+
+  // Check the module, save it in /srv/salt/_beacons on the master and hand it to the minions.
+  async function registerModule() {
+    const name = beaconModuleName(sb.file);
+    if (!name) return;
+    const box = $('#sb-result');
+    note('Checking the module, saving it on the master and handing it to the minions. This takes a few seconds...');
+    const drawn = sb.drawn;    // to tell whether the left side is still the one the button was pressed on
+    try {
+      const data = await busy($('#sb-register'), 'Registering...', async () => {
+        const reply = await api('/api/builder/beacon-module', { name, content: editorText() });
+        if (reply.saved) {    // the lists on the left are brought up to date before the result is shown
+          await loadTree();
+          await loadBeacons(false);
+        }
+        return reply;
+      });
+      if (!data.saved) {
+        note('The module has mistakes, so it was not saved.', true);
+        return fill(box, el('div', { class: 'result-summary sb-bad' }, 'Python found mistakes in this module:'), moduleFindings(data));
+      }
+      let text = editorText().replace(/\r\n?/g, '\n');
+      if (text && !text.endsWith('\n')) text += '\n';
+      sb.file = { path: data.path, saved: text };
+      $('#sb-text').value = text;
+      refreshEditor();
+      note(`Saved ${data.path} and ran saltutil.sync_beacons on all minions.`, !data.ok);
+      fill(box, registerResult(data, name, true));
+      if (sb.step === 'beacon' && sb.drawn === drawn) {    // show the new beacon in the list, unless the user has moved on meanwhile
+        sb.pickBeacon = data.ok ? name : CUSTOM;
+        render();
+      }
+    } catch (err) {
+      note(err.message, true);
+    }
+  }
+
   async function check() {
+    if (beaconModuleName(sb.file)) return checkModule();
     if (!(await ensureSaved())) return;
+    if (isOrchestration(sb.file)) return orchestrate('check');
     const box = $('#sb-result');
     note('The minion is reading the file...');
     try {
-      const data = await api('/api/builder/check', { path: sb.file.path });
+      const data = await api('/api/builder/check', { path: sb.file.path, minion: $('#sb-target').value });
       if (data.ok) {
         note(`${data.command}`);
         fill(box, el('div', { class: 'result-summary sb-good' }, `No mistakes found. "${data.state}" holds ${data.states.length} state${data.states.length === 1 ? '' : 's'}. Nothing was changed on the minion.`),
@@ -190,12 +376,18 @@
 
   async function run(dryRun) {
     if (!(await ensureSaved())) return;
+    if (isOrchestration(sb.file)) return orchestrate(dryRun ? 'test' : 'run');
     const state = stateName(sb.file.path);
-    note(dryRun ? 'Running a dry run on the minion...' : 'Applying the state...');
+    const target = $('#sb-target').value || minion();
+    note(dryRun ? `Running a dry run on ${target === '*' ? 'all minions' : target}...` : `Applying the state to ${target === '*' ? 'all minions' : target}...`);
     try {
-      const data = await api('/api/salt/apply', { target: minion(), state, test: dryRun });
+      const data = await api('/api/salt/apply', { target, state, test: dryRun });
       note(`${data.command}  ·  exit ${data.code}`);
       renderStateResult(data, dryRun, $('#sb-result'));
+      if (!dryRun && state.startsWith('beacons.')) {    // a beacon was switched on or changed: show that on the left
+        await loadBeacons(false);
+        if (sb.step === 'beacon' && sb.refreshBeaconStatus) sb.refreshBeaconStatus();
+      }
     } catch (err) {
       note(err.message, true);
     }
@@ -536,11 +728,59 @@
     }
   }
 
+  // The states that are in the editor now, for the lists a requisite is picked from.
+  function refreshRequisiteLists() {
+    const ids = $('#sb-req-ids');
+    const modules = $('#sb-req-modules');
+    if (!ids || !modules) return;
+    const existing = statesInEditor();
+    fill(ids, existing.map((item) => el('option', { value: item.id }, `${item.module}: ${item.id}`)));
+    fill(modules, [...new Set(existing.map((item) => item.module).concat(['sls']))].map((module) => el('option', { value: module })));
+  }
+
+  // Add the ready-made states of one app to the state file in the editor.
+  async function addApp(id) {
+    const target = await stateTarget();
+    if (!target) return;
+    const before = editorText();
+    try {
+      const made = await api('/api/builder/render', { kind: 'app', current: before, spec: { app: id } });
+      if (!openDraft(target, made.content, '')) return;
+      const box = $('#sb-text');    // show the new states from their first line
+      const line = made.content.slice(0, made.content.lastIndexOf(made.block)).split('\n').length - 1;
+      box.scrollTop = Math.max(0, line * (parseFloat(getComputedStyle(box).lineHeight) || 18) - 6);
+      note(`Added ${made.label}: ${made.ids.length} states are in the editor. Press "Save to the master", then Dry run and Apply. ${made.next}`);
+      offerUndo(target, before, refreshRequisiteLists);
+      refreshRequisiteLists();
+    } catch (err) {
+      note(err.message, true);
+    }
+  }
+
+  // The "Apps" list: complete sets of states for common apps. It needs no state library.
+  function appsRow() {
+    const apps = (sb.lib && sb.lib.apps) || [];
+    if (!apps.length) return null;
+    const pick = choice({ id: 'sb-apps' }, [['', 'Add a ready-made app...']].concat(apps.map((app) => [app.id, app.label])));
+    pick.addEventListener('change', async () => {
+      const id = pick.value;
+      if (!id) return;
+      pick.disabled = true;
+      await addApp(id);
+      pick.disabled = false;
+      pick.value = '';    // back to the first line, ready for the next app
+    });
+    return el('div', { class: 'git-row sb-apps' }, field('Apps', pick),
+      el('span', { class: 'hint' }, 'Pick an app and its states go straight into the file on the right: package, settings and service, written for Ubuntu.'));
+  }
+
   async function paneState() {
-    if (!sb.lib || !sb.lib.summary) return fill(pane(), needLibrary());
     if (!sb.formula) return fill(pane(), needFormula());
     const target = await stateTarget();
     if (sb.step !== 'state') return;
+    if (!sb.lib || !sb.lib.summary) {    // the apps work without the state library; the form for single states needs it
+      return fill(pane(), el('p', { class: 'hint' }, 'States are added to ', code(target || 'the open state file'), '.'), appsRow(), needLibrary());
+    }
     const catalog = sb.lib.catalog;
     const module = textInput({ id: 'sb-module', list: 'sb-modules', placeholder: 'type to search: pkg, file, service ...' });
     const fun = choice({ id: 'sb-fun' }, [['', 'pick a module first']]);
@@ -568,8 +808,9 @@
     const common = [['pkg', 'installed', 'Install a package'], ['file', 'managed', 'Put a file in place'], ['file', 'directory', 'Create a folder'], ['service', 'running', 'Keep a service running'], ['cmd', 'run', 'Run a command'], ['user', 'present', 'Create a user']]
       .filter(([m, f]) => catalog.some((item) => item.module === m && item.functions.includes(f)));
     fill(pane(),
-      steps('Pick a state module and one of its functions.', 'Fill in the arguments. The form comes from the minion, so it matches your Salt version.', 'Add the state to the file, repeat for more states, then save, check and dry-run on the right.'),
+      steps('For a quick start, pick an app: its states are ready to save and apply. Or pick a state module and one of its functions.', 'Fill in the arguments. The form comes from the minion, so it matches your Salt version.', 'Add the state to the file, repeat for more states, then save, check and dry-run on the right.'),
       el('p', { class: 'hint' }, 'States are added to ', code(target || 'the open state file'), '.'),
+      appsRow(),
       el('div', { class: 'sb-chips' }, el('span', { class: 'hint' }, 'Common: '), common.map(([m, f, label]) =>
         el('button', { class: 'chip', type: 'button', onclick: () => { module.value = m; pickModule(m, f); } }, label))),
       el('datalist', { id: 'sb-modules' }, catalog.map((item) => el('option', { value: item.module }, item.doc))),
@@ -637,7 +878,7 @@
   }
 
   // ---- step 4: beacons ----------------------------------------------------------------------------------
-  function beaconFields(beacon) {
+  function beaconFields(beacon, own) {
     if (beacon === 'service') {
       return [field('Services to watch, one per line', areaInput({ id: 'sb-b-services', placeholder: 'nginx' })),
         el('label', { class: 'inline check' }, Object.assign(el('input', { type: 'checkbox', id: 'sb-b-changes' }), { checked: true }), ' Only report when a service starts or stops')];
@@ -655,6 +896,11 @@
         el('div', { class: 'git-row' }, ['modify', 'create', 'delete', 'close_write'].map((mask) =>
           el('label', { class: 'inline check' }, Object.assign(el('input', { type: 'checkbox', class: 'sb-b-mask', value: mask }), { checked: mask === 'modify' }), ' ' + mask)))];
     }
+    if (own) {    // a beacon of your own: the values written in its Python are used unless a setting replaces them
+      const names = own.settings || [];
+      return [field(names.length ? `Settings that replace the ones written in the module (optional). It knows: ${names.join(', ')}` : 'Settings for your beacon, as a YAML list (optional)',
+        areaInput({ id: 'sb-b-raw', rows: '3', placeholder: names.length ? `- ${names[names.length > 1 ? 1 : 0]}: value` : '- setting: value' }))];
+    }
     return [field('Settings as a YAML list, as the beacon\'s documentation shows them', areaInput({ id: 'sb-b-raw', rows: '5', placeholder: '- setting: value' }))];
   }
 
@@ -666,39 +912,302 @@
     else if (beacon === 'memusage') settings.percent = value('#sb-b-percent');
     else if (beacon === 'load') settings.averages = { '1m': value('#sb-b-1m'), '5m': value('#sb-b-5m'), '15m': value('#sb-b-15m') };
     else if (beacon === 'inotify') Object.assign(settings, { files: value('#sb-b-files'), masks: [...document.querySelectorAll('.sb-b-mask')].filter((box) => box.checked).map((box) => box.value) });
+    else if (beacon === 'anomaly_watch' && $('#sb-a-watch')) {
+      Object.assign(settings, {
+        checks: [...document.querySelectorAll('.sb-a-check')].filter((box) => box.checked).map((box) => box.value),
+        known_users: value('#sb-a-users'), work_hours: value('#sb-a-hours'), allow_root_login: $('#sb-a-root').checked,
+        watch_dirs: value('#sb-a-watch'), script_dirs: value('#sb-a-scripts'), allowed_ports: value('#sb-a-ports'),
+      });
+    }
     else settings.raw = value('#sb-b-raw');
     return settings;
+  }
+
+  // ---- step 4, the CUSTOM entry: a beacon module of your own ---------------------------------------------
+  function recipeControl(item) {
+    if (item.type === 'bool') {
+      const box = el('input', { type: 'checkbox', class: 'sb-c-val', 'data-key': item.key });
+      box.checked = item.value !== false;
+      return el('label', { class: 'inline check' }, box, ' ' + item.label);
+    }
+    if (item.type === 'choice') return field(item.label, choice({ class: 'sb-c-val', 'data-key': item.key }, item.options, item.value));
+    return field(item.label, textInput({ class: 'sb-c-val', 'data-key': item.key, value: item.value || '', placeholder: item.placeholder || '' }));
+  }
+
+  function customBeaconTool(live, showBeacon) {
+    const recipes = (live && live.recipes) || {};
+    const mine = (live && live.custom) || [];
+    const folder = (live && live.folder) || '/srv/salt/_beacons';
+    const name = textInput({ id: 'sb-c-name', placeholder: 'for example: site_down', value: beaconModuleName(sb.file) });
+    const how = choice({ id: 'sb-c-how' }, [
+      ['recipe', 'Let VRMachine write the Python from a recipe'],
+      ['empty', 'Start with an empty module and write it myself'],
+      ['file', 'Add a Python file from this PC'],
+      ['qwen', 'Ask Qwen to write it'],
+    ]);
+    const body = el('div', { id: 'sb-c-body' });
+    const notes = el('div');
+    const wanted = () => {
+      const value = name.value.trim();
+      if (!BEACON_NAME.test(value)) throw new Error('Name the beacon first: lowercase letters, digits and underscores, starting with a letter, for example site_down.');
+      return value;
+    };
+    const intoEditor = async (spec, message) => {
+      try {
+        const made = await api('/api/builder/render', { kind: 'beaconmodule', spec: Object.assign({ name: wanted() }, spec) });
+        openDraft(made.path, made.content, message);
+      } catch (err) {
+        note(err.message, true);
+      }
+    };
+    const picker = el('input', { type: 'file', id: 'sb-c-pick', accept: '.py,text/x-python,text/plain', hidden: true });
+    picker.addEventListener('change', () => {
+      const chosen = picker.files[0];
+      if (!chosen) return;
+      if (chosen.size > 100 * 1024) return note(`${chosen.name} is larger than 100 KB.`, true);
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = String(reader.result);
+        picker.value = '';
+        if (text.includes('\u0000')) return note(`${chosen.name} is not a text file.`, true);
+        if (!name.value.trim()) {    // take the name the module gives itself, or the file's name
+          const own = /^__virtualname__\s*=\s*['"]([a-z][a-z0-9_]*)['"]/m.exec(text);
+          name.value = own ? own[1] : chosen.name.replace(/\.py$/i, '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^[^a-z]+/, '');
+        }
+        try {
+          openDraft(`${folder}/${wanted()}.py`, text, `Loaded ${chosen.name} from this PC. Press "Check", then "Save and register on the minions".`);
+        } catch (err) {
+          note(err.message, true);
+        }
+      };
+      reader.readAsText(chosen);
+    });
+    const drawBody = () => {
+      if (how.value === 'recipe') {
+        const keys = Object.keys(recipes).filter((key) => key !== 'blank');
+        const recipe = choice({ id: 'sb-c-recipe' }, keys.map((key) => [key, recipes[key].label]));
+        const fields = el('div', { id: 'sb-c-fields' });
+        const drawFields = () => {
+          const item = recipes[recipe.value] || { fields: [], events: [] };
+          fill(fields, el('div', { class: 'git-row' }, item.fields.map(recipeControl)),
+            el('p', { class: 'hint' }, 'It will send: ', item.events.flatMap(([tag, meaning], index) => [index ? ' · ' : '', code(tag), ` when ${meaning}`])));
+        };
+        recipe.addEventListener('change', drawFields);
+        drawFields();
+        fill(body, keys.length ? [
+          el('div', { class: 'git-row' }, field('What should the beacon watch', recipe)), fields,
+          el('div', { class: 'git-row' }, el('button', {
+            class: 'btn btn-primary', type: 'button', id: 'sb-c-write',
+            onclick: () => intoEditor({
+              recipe: recipe.value,
+              settings: Object.fromEntries([...fields.querySelectorAll('.sb-c-val')].map((box) => [box.dataset.key, box.type === 'checkbox' ? box.checked : box.value])),
+            }, 'The Python is in the editor. Read it, then press "Save and register on the minions".'),
+          }, 'Write the module')),
+        ] : el('p', { class: 'hint' }, 'The recipes are still loading. Press "Ask the minion" below.'));
+      } else if (how.value === 'empty') {
+        fill(body, el('p', { class: 'hint' }, 'You get a module with everything Salt needs and an empty beacon() function, with notes on what to write where.'),
+          el('div', { class: 'git-row' }, el('button', {
+            class: 'btn btn-primary', type: 'button', id: 'sb-c-empty',
+            onclick: () => intoEditor({ recipe: 'blank', settings: {} }, 'Write your check in beacon(), or paste your own Python over all of it. Then press "Check".'),
+          }, 'Start the module')));
+      } else if (how.value === 'file') {
+        fill(body, el('p', { class: 'hint' }, 'The file needs a beacon(config) function that returns a list of dictionaries. Its text lands in the editor; nothing is saved yet.'),
+          el('div', { class: 'git-row' }, picker, el('button', { class: 'btn btn-primary', type: 'button', onclick: () => picker.click() }, 'Choose a .py file from this PC')));
+      } else {
+        fill(body, el('p', { class: 'hint' }, 'Qwen drafts the Python from your description. It gets a skeleton and the notes on beacon modules. Read the draft with care: it is code that will run on your minions.'),
+          el('div', { class: 'git-row' }, el('button', {
+            class: 'btn btn-primary', type: 'button',
+            onclick: () => {
+              try {
+                sb.askName = wanted();
+                sb.askMode = 'beaconmodule';
+                go('qwen');
+              } catch (err) {
+                note(err.message, true);
+              }
+            },
+          }, 'Describe it to Qwen')));
+      }
+    };
+    how.addEventListener('change', drawBody);
+    drawBody();
+    return [
+      steps('Name the beacon and get its Python into the editor: from a recipe, from your own file, or as a draft by Qwen.',
+        '"Check" reads it on the master without running it. Change what you like.',
+        `"Save and register on the minions" stores it in ${folder} on the master and hands it to every minion. Then switch it on here, and react to its events in step 5.`),
+      el('div', { class: 'git-row' }, field('Name of the beacon (also the name of the .py file)', name), field('Where the Python comes from', how)),
+      body,
+      el('div', { class: 'panel-title sb-gap' }, `Your beacon modules on the master (${folder})`),
+      !mine.length ? el('p', { class: 'hint' }, 'None yet.')
+        : el('div', { class: 'sb-tree' }, mine.map((item) => el('div', { class: 'sb-entry' },
+          el('button', { class: 'sb-open mono', type: 'button', title: 'Open the Python in the editor', onclick: () => openFile(item.path) }, item.name + '.py'),
+          el('span', { class: 'pill ' + (item.registered ? 'pill-ok' : 'pill-warn') }, item.registered ? `${live.minion} can run it` : `not on ${live.minion} yet`),
+          item.recipe && recipes[item.recipe] ? el('span', { class: 'hint' }, recipes[item.recipe].label) : null,
+          item.registered ? el('button', { class: 'btn btn-small', type: 'button', onclick: () => showBeacon(item.name) }, 'Switch it on') : null))),
+      el('p', { class: 'hint' }, 'A beacon module is Python that runs inside the minion, as root. Register only code you have read. Added a minion later? Applying the beacon state brings the module along.'),
+      el('div', { class: 'git-row' }, el('button', { class: 'btn btn-small', type: 'button', onclick: () => showNotes(notes, 'beacons') }, 'Read the notes on beacon modules')),
+      notes,
+    ];
+  }
+
+  // ---- step 4: a beacon that comes with VRMachine (anomaly_watch) --------------------------------------
+  // The form for its settings. The values it starts with are the ones the module itself uses.
+  function bundledFields(item) {
+    const start = item.defaults;
+    const tick = (id, label) => {
+      const box = el('input', { type: 'checkbox', class: 'sb-a-check', value: id });
+      box.checked = start.checks.includes(id);
+      return el('div', null, el('label', { class: 'inline check' }, box, ' ' + label));
+    };
+    const root = el('input', { type: 'checkbox', id: 'sb-a-root' });
+    root.checked = start.allow_root_login === true;
+    return [
+      el('div', { class: 'panel-title sb-gap' }, 'What it should watch'),
+      ...item.checks.map(([id, label]) => tick(id, label)),
+      el('div', { class: 'git-row sb-gap' },
+        field('Users who are expected to log in (optional). Any other login is reported. VRMachine logs in for every command, so keep its user on the list.', textInput({ id: 'sb-a-users', placeholder: 'for example: demouser' })),
+        field('Working hours (optional). A login outside is reported.', textInput({ id: 'sb-a-hours', placeholder: '07:00-19:00' }))),
+      el('label', { class: 'inline check' }, root, ' A direct login of root is normal here: do not report it for that alone'),
+      field('Folders whose listing is reported, one per line (* stands for any name)', Object.assign(areaInput({ id: 'sb-a-watch' }), { value: start.watch_dirs.join('\n') })),
+      field('Folders that are searched for new scripts, one per line', Object.assign(areaInput({ id: 'sb-a-scripts' }), { value: start.script_dirs.join('\n') })),
+      field('Ports an outgoing connection may go to without being reported', textInput({ id: 'sb-a-ports', value: start.allowed_ports.join(' ') })),
+      el('p', { class: 'hint' }, 'It sends: ', item.events.flatMap(([tag, meaning], index) => [index ? ' · ' : '', code(tag), ` (${meaning})`]),
+        '. Each event says how serious it is and why it stands out.'),
+    ];
+  }
+
+  // Where the ready-made beacon stands (installed? on the minion? switched on?) and the buttons that go with it.
+  function bundledStatus(item, live) {
+    const ready = item.installed && item.registered;
+    const state = !item.installed ? ['pill-warn', 'not installed yet']
+      : !item.registered ? ['pill-warn', `on the master, but not on ${live.minion} yet`]
+        : !item.current ? ['pill-warn', 'installed, but not the version that comes with this kit']
+          : item.active ? ['pill-ok', `switched on on ${live.minion}`] : ['pill-ok', `installed: ${live.minion} can run it`];
+    const install = async (event) => {
+      const drawn = sb.drawn;
+      note('Saving the beacon on the master and handing it to the minions. This takes a few seconds...');
+      try {
+        const data = await busy(event.target, 'Installing...', async () => {
+          const reply = await api('/api/builder/beacon-module/install', { name: item.name });
+          if (reply.saved) {
+            await loadTree();
+            await loadBeacons(false);
+          }
+          return reply;
+        });
+        note(data.saved ? `Saved ${data.path} and ran saltutil.sync_beacons on all minions.` : 'The beacon could not be saved.', !data.ok);
+        fill($('#sb-result'), registerResult(data, item.name, false));
+        if (data.saved && sb.file && sb.file.path === data.path && sb.kitText === editorText()) {    // the editor shows exactly what was installed
+          sb.file = { path: data.path, saved: editorText() };
+          refreshEditor();
+        }
+        if (sb.step === 'beacon' && sb.drawn === drawn) {
+          sb.pickBeacon = item.name;
+          render();
+        }
+      } catch (err) {
+        note(err.message, true);
+      }
+    };
+    return el('div', { class: 'sb-box' },
+      el('p', null, item.about),
+      el('div', { class: 'git-row' },
+        el('span', { class: 'pill ' + state[0], id: 'sb-a-state' }, state[1]),
+        el('button', { class: 'btn' + (ready && item.current ? '' : ' btn-primary'), type: 'button', id: 'sb-a-install', onclick: install },
+          !item.installed ? 'Install it on the minions' : item.current ? 'Install it again' : "Install this kit's version"),
+        el('button', {
+          class: 'btn', type: 'button', id: 'sb-a-read',
+          onclick: async () => {
+            if (item.installed) return openFile(item.path);
+            try {
+              const source = await api('/api/builder/beacon-module/source?name=' + encodeURIComponent(item.name));
+              if (openDraft(source.path, source.content, 'This is the Python of the beacon as it comes with VRMachine. "Install it on the minions" on the left puts it in place.')) sb.kitText = editorText();
+            } catch (err) {
+              note(err.message, true);
+            }
+          },
+        }, 'Read its Python'),
+        el('button', {
+          class: 'btn', type: 'button', id: 'sb-a-test', disabled: !item.active,
+          title: item.active ? 'Lists /root, puts a small script in /tmp for a while and lets a shell try to reach an address that does not exist'
+            : 'Create the beacon state and apply it first',
+          onclick: async (event) => {
+            try {
+              const data = await busy(event.target, 'Starting...', () => api('/api/builder/beacon-module/selftest', { name: item.name, minion: minion() }));
+              note(`Test started on ${data.minion}. Within about ${data.interval + 5} seconds the Event bus should show three events of anomaly_watch: browsing (/root was listed), `
+                + `script (${data.file}) and connection (bash trying to reach 203.0.113.10, an address that does not exist). The test file removes itself after a minute or two.`);
+            } catch (err) {
+              note(err.message, true);
+            }
+          },
+        }, 'Run a harmless test')),
+      ready ? null : el('p', { class: 'hint' }, `Installing saves its Python as ${item.path} on the master and hands it to every minion. It is Python that runs as root on the minions; "Read its Python" shows it first.`));
   }
 
   function paneBeacon() {
     const known = (sb.lib && sb.lib.beacons) || { service: { label: 'A service starts or stops' } };
     const live = sb.beacons;
-    const others = live ? live.available.filter((name) => !known[name]) : [];
-    const pick = choice({ id: 'sb-beacon' }, Object.entries(known).map(([name, item]) => [name, `${name} - ${item.label}`]).concat(others.map((name) => [name, `${name} (fill in its own settings)`])));
+    const mine = (live && live.custom) || [];
+    const packs = (live && live.bundled) || [];    // beacons that come with VRMachine
+    const isMine = (beacon) => mine.some((item) => item.name === beacon);
+    const others = live ? live.available.filter((name) => !known[name] && !isMine(name) && !packs.some((item) => item.name === name)) : [];
+    const options = Object.entries(known).map(([name, item]) => [name, `${name} - ${item.label}`])
+      .concat(packs.map((item) => [item.name, `${item.name} - ${item.label} (comes with VRMachine)`]))
+      .concat(mine.map((item) => [item.name, `${item.name} - your own beacon${item.registered ? '' : ' (not registered yet)'}`]))
+      .concat(others.map((name) => [name, `${name} (fill in its own settings)`]))
+      .concat([[CUSTOM, 'CUSTOM - write or add a beacon module of your own']]);
+    const pick = choice({ id: 'sb-beacon' }, options, sb.pickBeacon || undefined);
+    sb.pickBeacon = '';
     const name = textInput({ id: 'sb-b-name', value: pick.value });
+    const interval = textInput({ id: 'sb-b-interval', placeholder: '30' });
     const fields = el('div', { id: 'sb-b-fields' });
     const warn = el('p', { class: 'sb-warn' });
+    const status = el('div', { id: 'sb-b-status' });
+    const normal = el('div', { id: 'sb-b-normal' });
+    const tool = el('div', { id: 'sb-b-custom' });
+    const showBeacon = (beacon) => { pick.value = beacon; draw(); };
     const draw = () => {
-      fill(fields, beaconFields(pick.value));
+      const custom = pick.value === CUSTOM;
+      normal.hidden = custom;
+      tool.hidden = !custom;
+      if (custom) return fill(tool, customBeaconTool(live, showBeacon));
+      fill(tool);
+      const own = mine.find((item) => item.name === pick.value);
+      const pack = packs.find((item) => item.name === pick.value);
+      fill(status, pack ? bundledStatus(pack, live) : null);
+      fill(fields, pack ? bundledFields(pack) : beaconFields(pick.value, own));
       name.value = pick.value;
-      const missing = live && live.answered && !live.available.includes(pick.value);
+      if (own && !interval.value.trim()) interval.value = '10';    // without an interval Salt would run the check every second
+      if (pack) interval.value = interval.value.trim() || String(pack.interval);
+      const missing = !pack && live && live.answered && !live.available.includes(pick.value);
       warn.hidden = !missing;
-      warn.textContent = missing ? `${live.minion} cannot run the "${pick.value}" beacon yet. ` +
-        (pick.value === 'inotify' ? 'It needs the pyinotify module: run "salt-pip install pyinotify" on the minion, then "systemctl restart salt-minion".' : 'It needs an extra Python module on the minion.') : '';
+      if (!missing) return;
+      if (own) {
+        fill(warn, `"${pick.value}" is saved on the master, but ${live.minion} does not have it yet. `,
+          el('button', { class: 'btn btn-small', type: 'button', onclick: () => openFile(own.path) }, 'Open it'), ' and press "Save and register on the minions".');
+      } else {
+        warn.textContent = `${live.minion} cannot run the "${pick.value}" beacon yet. ` +
+          (pick.value === 'inotify' ? 'It needs the pyinotify module: run "salt-pip install pyinotify" on the minion, then "systemctl restart salt-minion".' : 'It needs an extra Python module on the minion.');
+      }
     };
     pick.addEventListener('change', draw);
+    // After a beacon state was applied: bring the status of a ready-made beacon up to date without touching the form.
+    sb.refreshBeaconStatus = () => {
+      const fresh = sb.beacons && (sb.beacons.bundled || []).find((item) => item.name === pick.value);
+      if (fresh && document.contains(status)) fill(status, bundledStatus(fresh, sb.beacons));
+    };
     const active = live ? Object.keys(live.active).filter((key) => key !== 'enabled') : [];
     let lastTag = '';
-    fill(pane(),
-      steps('A beacon runs on the minion and sends an event to the master when something happens.', 'Create the beacon state, save it, and apply it to the minion (Dry run, then Apply).', 'In step 5, tell the master what to do when the event arrives.'),
-      el('div', { class: 'git-row' }, field('Beacon', pick), field('File name (under /srv/salt/beacons)', name), field('Check every (seconds, optional)', textInput({ id: 'sb-b-interval', placeholder: '30' }))),
+    fill(normal,
+      status,
+      el('div', { class: 'git-row' }, field('File name (under /srv/salt/beacons)', name), field('Check every (seconds)', interval)),
       warn, fields,
       el('div', { class: 'git-row' },
         el('button', {
-          class: 'btn btn-primary', type: 'button',
+          class: 'btn btn-primary', type: 'button', id: 'sb-b-create',
           onclick: async () => {
             try {
-              const made = await api('/api/builder/render', { kind: 'beacon', spec: { beacon: pick.value, name: name.value.trim(), settings: beaconSettings(pick.value) } });
+              const made = await api('/api/builder/render', { kind: 'beacon', spec: { beacon: pick.value, name: name.value.trim(), custom: isMine(pick.value), settings: beaconSettings(pick.value) } });
               lastTag = made.tag;
               openDraft(made.path, made.content, `The beacon state is in the editor. Save it, then Dry run and Apply. Its events carry the tag ${made.tag}`);
             } catch (err) {
@@ -712,7 +1221,11 @@
             sb.reactorTag = lastTag || (known[pick.value] && known[pick.value].tag) || `salt/beacon/*/${pick.value}/*`;
             go('reactor');
           },
-        }, 'React to this beacon in step 5')),
+        }, 'React to this beacon in step 5')));
+    fill(pane(),
+      steps('A beacon runs on the minion and sends an event to the master when something happens.', 'Create the beacon state, save it, and apply it to the minion (Dry run, then Apply).', 'In step 5, tell the master what to do when the event arrives.'),
+      el('div', { class: 'git-row' }, field('Beacon', pick)),
+      normal, tool,
       el('div', { class: 'panel-title sb-gap' }, `Beacons on ${minion()} `, el('button', { class: 'btn btn-small', type: 'button', onclick: () => loadBeacons(true) }, live ? 'Reload' : 'Ask the minion')),
       !live ? el('p', { class: 'hint' }, 'Not asked yet.')
         : !live.answered ? el('p', { class: 'sb-warn' }, 'The minion did not answer.')
@@ -727,7 +1240,10 @@
       sb.beacons = null;
       note(err.message, true);
     }
-    if (redraw && sb.step === 'beacon') render();
+    if (redraw && sb.step === 'beacon') {
+      if ($('#sb-beacon')) sb.pickBeacon = $('#sb-beacon').value;    // stay on the beacon that is picked
+      render();
+    }
   }
 
   // ---- step 5: reactor ------------------------------------------------------------------------------------
@@ -746,6 +1262,14 @@
       const cut = line.indexOf('=');
       return cut > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(line.slice(0, cut).trim()) ? { name: line.slice(0, cut).trim(), value: line.slice(cut + 1).trim() } : { name: '', value: line };
     });
+  }
+
+  // The events of beacons that are not part of Salt: your own modules and the ones that come with VRMachine.
+  function ownBeaconEvents() {
+    const live = sb.beacons || {};
+    return (live.bundled || []).map((item) => [item.tag, `beacon ${item.name} (comes with VRMachine)`])
+      .concat((live.bundled || []).flatMap((item) => item.events.map(([tag, meaning]) => [item.tag.replace(/\*$/, tag), `${item.name}: ${meaning}`])))
+      .concat((live.custom || []).map((item) => [item.tag, `your own beacon: ${item.name}`]));
   }
 
   async function paneReactor() {
@@ -807,7 +1331,7 @@
     drawList();
     fill(pane(),
       steps('Pick the event to react to. The Event bus above shows the tags as they happen.', 'Describe the reaction, create the reactor file and save it.', 'Connect the event to the file. salt-master must restart to pick that up.'),
-      el('datalist', { id: 'sb-r-tags' }, EVENTS.map(([value, label]) => el('option', { value }, label))),
+      el('datalist', { id: 'sb-r-tags' }, EVENTS.concat(ownBeaconEvents()).map(([value, label]) => el('option', { value }, label))),
       el('div', { class: 'git-row' }, field('Event tag (* matches anything)', tag), field('Name of the reaction (also the file name)', name)),
       el('div', { class: 'git-row' }, field('What should happen', preset), field('Kind', kind)),
       el('div', { class: 'git-row' }, field('Function', fun), field('On which minions (for "local")', target)),
@@ -869,6 +1393,119 @@
         }, 'Send a test event')),
       el('div', { class: 'panel-title sb-gap' }, `Connected events (${conf.path})`),
       list);
+    if (!sb.beacons) {    // beacons of your own belong in the list of events to pick from; fetch them without holding the page up
+      loadBeacons(false).then(() => {
+        const tags = $('#sb-r-tags');
+        if (tags) for (const [value, label] of ownBeaconEvents()) tags.append(el('option', { value }, label));
+      });
+    }
+  }
+
+  // ---- step 6: orchestration ----------------------------------------------------------------------------------
+  const STEP_KINDS = [['state', 'Apply states on minions'], ['function', 'Run one function on minions'], ['wait', 'Wait until minions report back'], ['runner', 'Run something on the master']];
+  const LINKS = [['none', 'runs in any case'], ['require', 'only after the step above succeeded'], ['onchanges', 'only if the step above changed something'], ['onfail', 'only if the step above failed']];
+
+  function stepRow(number, preset) {
+    const start = Object.assign({ id: `step_${number}`, kind: 'state', target: '*', sls: '', fun: '', args: '', tag: 'salt/minion/*/start', ids: '', batch: '', relation: number > 1 ? 'require' : 'none' }, preset);
+    const kind = choice({ class: 'sb-o-kind' }, STEP_KINDS, start.kind);
+    const detail = el('div', { class: 'sb-o-detail' });
+    const draw = () => {
+      const target = field('On which minions', textInput({ class: 'sb-o-target', list: 'minion-names', value: start.target }));
+      if (kind.value === 'state') {
+        fill(detail, el('div', { class: 'git-row' }, target,
+          field('States to apply (names, separated by spaces)', textInput({ class: 'sb-o-sls', list: 'sb-o-states', value: start.sls, placeholder: 'web' })),
+          field('How many minions at a time (optional)', textInput({ class: 'sb-o-batch', value: start.batch, placeholder: 'all at once' }))));
+      } else if (kind.value === 'function') {
+        fill(detail, el('div', { class: 'git-row' }, target, field('Function', textInput({ class: 'sb-o-fun', value: start.fun, placeholder: 'service.restart' }))),
+          field('Arguments, one per line (name=value for named ones)', areaInput({ class: 'sb-o-args', rows: '2', placeholder: 'nginx' })));
+      } else if (kind.value === 'wait') {
+        fill(detail, el('div', { class: 'git-row' },
+          field('Event tag to wait for', textInput({ class: 'sb-o-tag', value: start.tag })),
+          field('Minions that must report (separated by spaces)', textInput({ class: 'sb-o-ids', value: start.ids, placeholder: window.VRM.minions().join(' ') })),
+          field('Give up after (seconds)', textInput({ class: 'sb-o-timeout', placeholder: '300' }))));
+      } else {
+        fill(detail, el('div', { class: 'git-row' }, field('Runner function', textInput({ class: 'sb-o-fun', value: start.fun, placeholder: 'state.orchestrate' }))),
+          field('Arguments, one per line as name=value', areaInput({ class: 'sb-o-args', rows: '2', placeholder: 'mods=orch.part_two' })));
+      }
+      const args = detail.querySelector('.sb-o-args');
+      if (args) args.value = start.args;
+    };
+    kind.addEventListener('change', draw);
+    draw();
+    const row = el('div', { class: 'sb-box sb-o-step' },
+      el('div', { class: 'git-row' },
+        field('Name of the step', textInput({ class: 'sb-o-id', value: start.id })),
+        field('What it does', kind),
+        field('When', choice({ class: 'sb-o-link' }, LINKS, start.relation)),
+        el('button', { class: 'btn btn-small', type: 'button', onclick: () => row.remove() }, 'Remove')),
+      detail);
+    return row;
+  }
+
+  function readSteps() {
+    const value = (row, cls) => (row.querySelector(cls) ? row.querySelector(cls).value : '');
+    return [...pane().querySelectorAll('.sb-o-step')].map((row) => {
+      const target = value(row, '.sb-o-target').trim();
+      return {
+        id: value(row, '.sb-o-id').trim(), kind: value(row, '.sb-o-kind'), relation: value(row, '.sb-o-link'),
+        target, targetType: target.includes(',') ? 'list' : 'glob',
+        sls: value(row, '.sb-o-sls'), batch: value(row, '.sb-o-batch'), fun: value(row, '.sb-o-fun'), args: value(row, '.sb-o-args'),
+        tag: value(row, '.sb-o-tag'), ids: value(row, '.sb-o-ids'), timeout: value(row, '.sb-o-timeout'),
+      };
+    });
+  }
+
+  function stateNames() {
+    return sb.tree ? sb.tree.entries.filter((entry) => entry.state && !entry.state.startsWith('orch.')).map((entry) => entry.state) : [];
+  }
+
+  // The written notes the model is given, to read in the page. only: one subject, or all of them.
+  async function showNotes(host, only) {
+    try {
+      const data = await api('/api/builder/knowledge');
+      const topics = data.topics.filter((topic) => !only || topic.id === only);
+      fill(host, topics.map((topic) => el('details', { class: 'sb-doc', open: topics.length === 1 },
+        el('summary', null, `${topic.title}: the notes Qwen is given (${topic.sections.length} parts)`), el('pre', { class: 'output output-file sb-notes' }, topic.text))));
+    } catch (err) {
+      fill(host, el('p', { class: 'sb-bad' }, err.message));
+    }
+  }
+
+  function paneOrch() {
+    const names = window.VRM.minions();
+    const name = textInput({ id: 'sb-o-name', value: 'deploy' });
+    const list = el('div', { id: 'sb-o-steps' });
+    const first = sb.formula || (stateNames()[0] || 'web');
+    if (names.length > 1) {
+      list.append(stepRow(1, { id: `update_${names[0].replace(/[^A-Za-z0-9]/g, '_')}`, target: names[0], sls: first }),
+        stepRow(2, { id: `update_${names[1].replace(/[^A-Za-z0-9]/g, '_')}`, target: names[1], sls: first }));
+    } else {
+      list.append(stepRow(1, { id: 'apply_states', target: names[0], sls: first }),
+        stepRow(2, { id: 'report', kind: 'function', target: names[0], fun: 'cmd.run', args: 'logger "orchestration finished"' }));
+    }
+    const notes = el('div');
+    fill(pane(),
+      steps('An orchestration runs on the master and tells the minions what to do, in the order you set.', 'List the steps. "Only after the step above succeeded" stops the rest when something fails.', 'Create the file, save it, then Check and Dry run on the right. "Run on the master" starts it.'),
+      names.length < 2 ? el('p', { class: 'hint' }, 'Orchestration is most useful with more than one minion. Add one under "More minions" at the top of the page.') : null,
+      el('datalist', { id: 'sb-o-states' }, stateNames().map((state) => el('option', { value: state }))),
+      el('div', { class: 'git-row' }, field('Name of the orchestration (file under /srv/salt/orch)', name)),
+      list,
+      el('div', { class: 'git-row' },
+        el('button', { class: 'btn btn-small', type: 'button', onclick: () => list.append(stepRow(list.children.length + 1)) }, 'Add a step'),
+        el('button', {
+          class: 'btn btn-primary', type: 'button',
+          onclick: async () => {
+            try {
+              const made = await api('/api/builder/render', { kind: 'orchestrate', spec: { name: name.value.trim(), steps: readSteps() } });
+              openDraft(made.path, made.content, 'The orchestration file is in the editor. Press "Save to the master", then Check and Dry run.');
+            } catch (err) {
+              note(err.message, true);
+            }
+          },
+        }, 'Create the orchestration file'),
+        el('button', { class: 'btn', type: 'button', onclick: () => { sb.askMode = 'orchestrate'; go('qwen'); } }, 'Ask Qwen to draft one'),
+        el('button', { class: 'btn', type: 'button', onclick: () => showNotes(notes, 'orchestration') }, 'Read the notes on orchestration')),
+      notes);
   }
 
   // ---- drafts and answers from the local model ----------------------------------------------------------------
@@ -876,16 +1513,23 @@
     const summary = sb.lib && sb.lib.summary;
     const status = el('span', { class: 'pill pill-muted' }, 'Looking for Lemonade...');
     const model = el('select', { id: 'sb-q-model' });
-    const mode = choice({ id: 'sb-q-mode' }, [['state', 'Draft a state file'], ['map', 'Draft a map.jinja'], ['beacon', 'Draft a beacon state'], ['reactor', 'Draft a reactor file'], ['explain', 'Answer a question about states']]);
-    const name = textInput({ id: 'sb-q-name', value: 'draft', placeholder: 'file name' });
-    const nameField = field('File name (beacon or reactor)', name);
-    const ask = areaInput({ id: 'sb-q-ask', rows: '4', placeholder: 'For example: install nginx, put salt://web/files/index.html in /var/www/html and keep the service running. Restart it when the page changes.' });
+    const mode = choice({ id: 'sb-q-mode' }, [['state', 'Draft a state file'], ['map', 'Draft a map.jinja'], ['beacon', 'Draft a beacon state'], ['beaconmodule', 'Draft a beacon module of your own (Python)'], ['reactor', 'Draft a reactor file'], ['orchestrate', 'Draft an orchestration file'], ['explain', 'Answer a question about states, orchestration or beacons']], sb.askMode || 'state');
+    sb.askMode = '';
+    const name = textInput({ id: 'sb-q-name', value: sb.askName || 'draft', placeholder: 'file name' });
+    sb.askName = '';
+    const nameField = field('File name', name);
+    const statePlaceholder = 'For example: install nginx, put salt://web/files/index.html in /var/www/html and keep the service running. Restart it when the page changes.';
+    const ask = areaInput({ id: 'sb-q-ask', rows: '4', placeholder: statePlaceholder });
     const change = el('input', { type: 'checkbox', id: 'sb-q-change' });
     const changeLabel = el('label', { class: 'inline check' }, change, ' Let Qwen rewrite the file that is open in the editor (otherwise its draft is added below what is there)');
     const out = el('div', { class: 'sb-answer' });
     const send = el('button', { class: 'btn btn-primary', type: 'button' }, 'Draft it');
     const sync = () => {
-      nameField.hidden = !['beacon', 'reactor'].includes(mode.value);
+      nameField.hidden = !['beacon', 'beaconmodule', 'reactor', 'orchestrate'].includes(mode.value);
+      ask.placeholder = mode.value === 'orchestrate'
+        ? `For example: apply the web state on ${window.VRM.minions().join(', then on ')}, one after the other, and stop if a step fails.`
+        : mode.value === 'beaconmodule' ? 'For example: report when the file /etc/nologin appears, and again when it is gone.'
+          : mode.value === 'explain' ? 'For example: how do I wait for a minion to come back after a reboot?' : statePlaceholder;
       changeLabel.hidden = mode.value !== 'state';
       send.textContent = mode.value === 'explain' ? 'Ask' : 'Draft it';
     };
@@ -904,6 +1548,11 @@
         if (kind === 'map') path = `/srv/salt/${sb.formula}/map.jinja`;
         if (kind === 'beacon') path = `/srv/salt/beacons/${name.value.trim()}.sls`;
         if (kind === 'reactor') path = `/srv/reactor/${name.value.trim()}.sls`;
+        if (kind === 'orchestrate') path = `/srv/salt/orch/${name.value.trim()}.sls`;
+        if (kind === 'beaconmodule') {
+          if (!BEACON_NAME.test(name.value.trim())) throw new Error('Name the beacon in lowercase letters, digits and underscores, starting with a letter, for example site_down.');
+          path = `/srv/salt/_beacons/${name.value.trim()}.py`;
+        }
         if ((kind === 'state' || kind === 'map') && !sb.formula) throw new Error('Create a formula first (step 1).');
         let before = '';
         if (kind === 'state') {
@@ -913,13 +1562,17 @@
         }
         const mapSpec = sb.map && sb.map.spec;
         const answer = await busy(send, 'Drafting...', () => api('/api/builder/draft', {
-          kind, prompt: ask.value, model: model.value, formula: sb.formula, files: sourceFiles(),
+          kind, prompt: ask.value, model: model.value, name: name.value.trim(), formula: sb.formula, files: sourceFiles(), minions: window.VRM.minions(), states: stateNames(),
           mapVariable: mapSpec ? mapSpec.variable : '', mapKeys: mapSpec ? mapSpec.rows.map((row) => row.key) : [],
           current: kind === 'state' && change.checked ? before : '',
         }));
         const real = before.split('\n').some((line) => line.trim() && !line.trim().startsWith('#'));
         const text = kind === 'state' && !change.checked && real ? before.replace(/\n*$/, '\n\n') + answer.content : answer.content;
-        if (answer.content) openDraft(path, text, 'Qwen\'s draft is in the editor. Read it before you save: a model can be wrong. Then Check and Dry run.');
+        if (answer.content) {
+          openDraft(path, text, kind === 'beaconmodule'
+            ? 'Qwen\'s draft is in the editor. Read every line before you register it: a model can be wrong, and this code will run on your minions. "Check" finds syntax mistakes.'
+            : 'Qwen\'s draft is in the editor. Read it before you save: a model can be wrong. Then Check and Dry run.');
+        }
         fill(out, el('div', { class: 'sb-say' }, answer.say || (answer.content ? 'Here is a draft.' : 'No draft came back.')),
           answer.warnings.map((warning) => el('p', { class: 'sb-warn' }, warning)),
           answer.shown.length ? el('p', { class: 'hint' }, 'Reference text Qwen was given: ' + answer.shown.join(', ')) : null);
@@ -929,12 +1582,14 @@
     });
     fill(pane(),
       el('div', { class: 'sb-box' },
-        el('div', { class: 'panel-title' }, 'How Qwen knows about states'),
-        el('p', null, 'The model is not retrained. With every request VRMachine hands it a short primer on how Salt files are written, plus the documentation of the state functions that fit your request.'),
+        el('div', { class: 'panel-title' }, 'What Qwen has been taught'),
+        el('p', null, 'The model is not retrained. With every request VRMachine hands it the pages that fit: a short primer on how Salt files are written, the documentation of the state functions that match, and, for orchestration and for beacon modules of your own, the fitting parts of two sets of notes written for Salt 3008.'),
         el('p', null, summary
           ? `That documentation comes from the state library: ${summary.functions} functions in ${summary.modules} modules, read from ${summary.minion} (Salt ${summary.saltVersion}) on ${new Date(summary.builtAt).toLocaleString()}.`
           : 'The state library is not loaded yet, so Qwen has only the primer. Load it for much better drafts.'),
-        el('button', { class: 'btn btn-small', type: 'button', onclick: buildLibrary }, summary ? 'Read the library from the minion again' : 'Load the state library from the minion')),
+        el('div', { class: 'git-row' },
+          el('button', { class: 'btn btn-small', type: 'button', onclick: buildLibrary }, summary ? 'Read the library from the minion again' : 'Load the state library from the minion'),
+          el('button', { class: 'btn btn-small', type: 'button', onclick: () => showNotes(out) }, 'Read the notes Qwen is given'))),
       el('div', { class: 'git-row' }, status, el('label', { class: 'inline' }, 'Model', model)),
       el('div', { class: 'git-row' }, field('What do you want', mode), nameField),
       field('Describe it in plain words', ask), changeLabel,
@@ -955,6 +1610,7 @@
 
   // ---- steps ---------------------------------------------------------------------------------------------
   function render() {
+    sb.drawn += 1;
     for (const button of document.querySelectorAll('.sb-step')) button.classList.toggle('is-active', button.dataset.step === sb.step);
     sb.lastValue = null;
     if (sb.step === 'folders') paneFolders();
@@ -962,6 +1618,7 @@
     else if (sb.step === 'map') paneMap();
     else if (sb.step === 'beacon') { paneBeacon(); if (!sb.beacons) loadBeacons(true); }
     else if (sb.step === 'reactor') paneReactor();
+    else if (sb.step === 'orch') paneOrch();
     else paneQwen();
   }
 
@@ -996,9 +1653,12 @@
   $('#sb-check').addEventListener('click', check);
   $('#sb-dry').addEventListener('click', () => run(true));
   $('#sb-apply').addEventListener('click', () => run(false));
+  $('#sb-register').addEventListener('click', registerModule);
+  $('#sb-clear').addEventListener('click', clearEditor);
   window.addEventListener('beforeunload', (event) => {
     if (isDirty()) event.preventDefault();
   });
 
-  window.VRMBuilder = { show };
+  minionsChanged();
+  window.VRMBuilder = { show, minionsChanged };
 })();

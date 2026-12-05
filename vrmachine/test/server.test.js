@@ -229,6 +229,18 @@ test('serves the page with the session token and security headers', async () => 
   assert.match(res.headers.get('content-security-policy'), /default-src 'self'/);
 });
 
+test('the page and the README name the version that package.json carries', () => {
+  // package.json holds the version in npm's form (1.5.0-beta); people read it as 1.5-Beta.
+  const version = require('../package.json').version;
+  const match = /^(\d+)\.(\d+)\.\d+(?:-([a-z]+))?$/.exec(version);
+  assert.ok(match, version);
+  const shown = `${match[1]}.${match[2]}${match[3] ? '-' + match[3][0].toUpperCase() + match[3].slice(1) : ''}`;
+  const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(page.includes(`Salt lab console &middot; ${shown}<`), `the page header should show ${shown}`);
+  const readme = fs.readFileSync(path.join(__dirname, '..', '..', 'README.md'), 'utf8');
+  assert.ok(readme.split('\n')[0].includes(shown), `the README title should name ${shown}`);
+});
+
 test('serves the bundled terminal library and refuses path tricks', async () => {
   assert.equal((await fetch(base + '/vendor/xterm.js')).status, 200);
   assert.equal((await fetch(base + '/app.js')).status, 200);
