@@ -18,9 +18,8 @@ passes between the machines, and set up monitoring that acts by itself.
 ## See it in action
 
 Nine recordings, made on a test lab. The names and addresses in them are
-examples, and where a real address showed, it is covered. The waiting has been
-cut out, so Salt looks faster here than it is. Each recording is also in the
-repository as an MP4 file.
+examples. The waiting has been cut out, so Salt looks faster here than it is.
+Each recording is also in the repository as an MP4 file.
 
 ### 1. A master and a minion, talking
 
@@ -133,29 +132,30 @@ failed state and the two findings.
 
 ### 9. A walk through the State Builder
 
-![Recording: the Apps list, the Harden rules, a pkg state built from the module list, and a beacon state, all in the State Builder](docs/images/vrmachine-state-builder-demo.gif)
+![Recording: an app from the Apps list, the Harden rules, a pkg state built from the module list, a beacon for cron, and Git-Save](docs/images/vrmachine-state-builder-demo.gif)
 
-This one was recorded by hand on a running lab and moves through several State
-Builder features in one go. The preview above plays at three times the speed;
-the MP4 plays at normal speed and in full size.
+The longest recording goes through the State Builder from start to end, at a
+pace that leaves time to read. After a `test.ping` on the event bus, a new
+formula called `demo` gets its folders. In step 2 the Apps list adds Apache's
+three states to the editor, and "Clear" empties it again. Ticking "Harden"
+lists the ten hardening rules, and "Add the ticked rules to the file" writes
+all ten, sixteen states, as colored YAML.
 
-The Apps list puts Apache's three states into the editor. The editor is
-cleared, and ticking "Harden" lists the ten hardening rules; "Add the ticked
-rules to the file" writes all ten, sixteen states, as colored YAML. After
-another clear, a state is built from scratch: `pkg` from the list of state
-modules, `pkg.installed` from its functions, `cron` as the package name, and,
-after "Show all 14 arguments", `allow_updates` set to True:
+After another clear, a state is built by hand: `pkg` from the list of state
+modules, `pkg.installed` from its functions, `text` as the value type of
+`name` and `cron` as the package, and, after "Show all 14 arguments",
+`allow_updates` set to True:
 
 ```yaml
-labtest_pkg_installed:
+demo_pkg_installed:
   pkg.installed:
     - name: cron
     - allow_updates: True
 ```
 
 Step 4 then makes a beacon that watches the cron service: the `service`
-beacon, checking every second and reporting only when the service starts or
-stops. "Create the beacon state" writes it as a new file:
+beacon, checking every ten seconds and reporting only when the service starts
+or stops. "Create the beacon state" writes it as a new file:
 
 ```yaml
 beacon_service:
@@ -165,13 +165,12 @@ beacon_service:
     - services:
         cron:
           onchangeonly: True
-    - interval: 1
+    - interval: 10
 ```
 
-With "states folder" ticked, "Git-Save" stores the file as
-`states/beacons/service.sls` in the kit's folder on the PC. In this recording
-VRMachine could not reach Git, so the file was saved but not committed. When
-VRMachine finds Git, the same button also commits the file and pushes it.
+Last, "states folder" is ticked and "Git-Save" stores the file as
+`states/beacons/service.sls`, commits it and pushes it: "Pushed to the branch
+"main" of the repository." The repository in the recording is a test copy.
 ([MP4](docs/images/vrmachine-state-builder-demo.mp4))
 
 ## What VRMachine is for
