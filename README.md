@@ -43,10 +43,11 @@ installed, a folder created and a file written.
 
 ### 3. A web server from the Apps list
 
-![Recording: the ready-made nginx state is put into the editor, saved and checked](docs/images/vrmachine-apps.gif)
+![Recording: the Apps list is opened, nginx is picked from it, and its states are saved and checked](docs/images/vrmachine-apps.gif)
 
-In the State Builder a new formula called `web` gets its folders. Picking
-nginx from the Apps list puts three states into the editor. The file is saved
+In the State Builder a new formula called `web` gets its folders. In step 2
+the Apps list opens and shows what it offers: nginx, Apache, MySQL,
+PostgreSQL and Redis. Picking nginx puts three states into the editor. The file is saved
 on the master, and "Check" lets the minion read it without running it: "No
 mistakes found. "web" holds 3 states. Nothing was changed on the minion."
 "Download" then saves the file to the PC as `web.yaml`. The editor colors the
