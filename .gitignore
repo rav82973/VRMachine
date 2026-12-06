@@ -6,9 +6,7 @@ lab-ssh-key
 lab-ssh-key.pub
 
 # Logs and what the assistant learned about the lab
-setup-log.txt
-virus-scan-log.txt
-prereq-log.txt
+*-log.txt
 vrmachine/data/
 
 # Editor and system files
