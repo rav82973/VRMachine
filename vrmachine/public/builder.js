@@ -90,6 +90,38 @@
     return !!sb.file && editorText() !== (sb.file.saved === null ? '' : sb.file.saved) && !(sb.file.saved === null && !editorText().trim());
   }
 
+  // ---- keeping a file on this PC: Download, and Git-Save into the repository's states folder ----
+  function downloadName(file) {
+    // /srv/salt/web/init.sls -> web.yaml ; /srv/salt/beacons/disk.sls -> beacons-disk.yaml ; other files keep their name
+    const parts = file.path.split('/').slice(3);
+    const last = parts[parts.length - 1];
+    if (!/\.sls$/.test(last)) return parts.join('-');
+    const stem = last === 'init.sls' ? parts.slice(0, -1) : parts.slice(0, -1).concat(last.replace(/\.sls$/, ''));
+    return (stem.join('-') || 'state') + '.yaml';
+  }
+
+  function downloadFile() {
+    if (!sb.file || !editorText().trim()) return;
+    const name = downloadName(sb.file);
+    const text = editorText().replace(/\r\n?/g, '\n');
+    const link = el('a', { href: URL.createObjectURL(new Blob([text.endsWith('\n') ? text : text + '\n'], { type: 'application/yaml;charset=utf-8' })), download: name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+    note(`Downloaded as ${name}. It holds what is in the editor now, saved or not.${/\.yaml$/.test(name) ? ' Salt itself expects the ending .sls; rename it if you copy it to a master by hand.' : ''}`);
+  }
+
+  async function gitSave() {
+    if (!sb.file || !$('#sb-git-check').checked) return;
+    try {
+      const data = await busy($('#sb-git-save'), 'Saving...', () => api('/api/builder/git-save', { path: sb.file.path, content: editorText() }));
+      note(`${data.changed ? 'Saved' : 'Already saved'} as ${data.relative} in the repository folder on this PC. ${data.git.text}`, data.git.state === 'failed');
+    } catch (err) {
+      note(err.message, true);
+    }
+  }
+
   // ---- colors in the editor --------------------------------------------------------------
   // The editor is a plain text box. A second layer under it shows the same text in color; the text of
   // the box itself is see-through. YAML and Jinja are colored; other files (Python, HTML) stay plain.
@@ -205,6 +237,8 @@
     }
     $('#sb-register').hidden = !module;
     $('#sb-clear').disabled = !file || !editorText();
+    $('#sb-download').disabled = !file || !editorText().trim();
+    $('#sb-git-save').disabled = !file || !editorText().trim() || !$('#sb-git-check').checked;
     $('#sb-apply').textContent = orch ? 'Run on the master' : 'Apply';
     $('#sb-target-label').hidden = !state || orch;
   }
@@ -1806,6 +1840,9 @@
   $('#sb-apply').addEventListener('click', () => run(false));
   $('#sb-register').addEventListener('click', registerModule);
   $('#sb-clear').addEventListener('click', clearEditor);
+  $('#sb-download').addEventListener('click', downloadFile);
+  $('#sb-git-save').addEventListener('click', gitSave);
+  $('#sb-git-check').addEventListener('change', refreshEditor);
   window.addEventListener('beforeunload', (event) => {
     if (isDirty()) event.preventDefault();
   });

@@ -30,6 +30,7 @@ const knowledge = require('./lib/saltknowledge');
 const beaconModule = require('./lib/beaconmodule');
 const appStates = require('./lib/appstates');
 const hardening = require('./lib/hardening');
+const localStates = require('./lib/localstates');
 const historyLog = require('./lib/history');
 const pluginHost = require('./lib/plugins');
 
@@ -634,6 +635,11 @@ function createApp(options) {
       return Object.assign(await builder.tree(ssh, target), { formula: made.formula });
     },
     'GET /api/builder/file': async (body, query) => builder.readFile(ssh, await targetFor(config.masterVm), String(query.get('path') || '')),
+    // Keep a copy of the editor's file in the kit's "states" folder and commit it there (Git-Save).
+    'POST /api/builder/git-save': async (body) => {
+      const saved = await localStates.save({ statesDir: options.statesDir || path.join(__dirname, '..', 'states'), masterPath: String(body.path || ''), content: body.content });
+      return { relative: saved.relative, changed: saved.changed, git: saved.git };
+    },
     'POST /api/builder/file': async (body) => builder.writeFile(ssh, await targetFor(config.masterVm), String(body.path || ''), body.content),
     'GET /api/builder/library': () => builderLibrary(),
     'POST /api/builder/library': async () => {
