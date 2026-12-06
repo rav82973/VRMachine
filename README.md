@@ -17,7 +17,7 @@ passes between the machines, and set up monitoring that acts by itself.
 
 ## See it in action
 
-Five short recordings, made on a test lab. The names and addresses in them are
+Seven short recordings, made on a test lab. The names and addresses in them are
 examples. The waiting has been cut out, so Salt looks faster here than it is.
 Each recording is also in the repository as an MP4 file.
 
@@ -49,9 +49,23 @@ In the State Builder a new formula called `web` gets its folders. Picking
 nginx from the Apps list puts three states into the editor. The file is saved
 on the master, and "Check" lets the minion read it without running it: "No
 mistakes found. "web" holds 3 states. Nothing was changed on the minion."
+"Download" then saves the file to the PC as `web.yaml`. The editor colors the
+YAML as it is written.
 ([MP4](docs/images/vrmachine-apps.mp4))
 
-### 4. Catching suspicious activity
+### 4. Hardening Ubuntu with ten ready-made rules
+
+![Recording: the Harden box is ticked, two rules are unticked, and the rest is added, checked and tried with a dry run](docs/images/vrmachine-harden.gif)
+
+In the State Builder a formula called `secure` is created. Ticking "Harden"
+lists ten hardening rules, all ticked. Two are unticked, and "Add the ticked
+rules to the file" puts the other eight into the editor as colored YAML. The
+file is saved and checked ("No mistakes found"), and the dry run reports
+"11 would change, 9 already in place, 0 failed. Nothing was changed." Apply is
+not pressed.
+([MP4](docs/images/vrmachine-harden.mp4))
+
+### 5. Catching suspicious activity
 
 ![Recording: the anomaly_watch beacon is switched on and its findings arrive on the event bus](docs/images/vrmachine-anomaly-watch.gif)
 
@@ -64,7 +78,7 @@ connection to the outside. Those four things were done on the test machine
 outside the picture; the recording shows them being reported.
 ([MP4](docs/images/vrmachine-anomaly-watch.mp4))
 
-### 5. A beacon of your own, and a reaction to it
+### 6. A beacon of your own, and a reaction to it
 
 ![Recording: a custom beacon is created and registered, and a reactor answers its event](docs/images/vrmachine-beacon-reactor.gif)
 
@@ -76,6 +90,21 @@ Then the file is deleted on the minion, outside the picture. The event bus
 shows the whole loop: the beacon reports `failed`, the master sends the
 command, and the beacon reports `recovered`.
 ([MP4](docs/images/vrmachine-beacon-reactor.mp4))
+
+### 7. A report of what happened, and a mail when it matters
+
+![Recording: the e-mail plugin is set up and tested, and the Reports tab shows findings and state runs](docs/images/vrmachine-reports-mail.gif)
+
+On the Plugins tab the e-mail plugin gets a mail server, a login, a sender and
+a receiver, is switched on, and "Save and send a test" answers "The mail
+server took the test mail for you@example.com". The mail server here is a test
+server on the same machine. Then things happen outside the picture: a dry run
+and an apply from the command line, a state that fails, an orchestration, and
+two findings of the `anomaly_watch` beacon. The Reports tab shows them all:
+the totals at the top, the two findings with their reasons, and every run with
+its outcome, filtered by minion once. Three of these events were mailed: the
+failed state and the two findings.
+([MP4](docs/images/vrmachine-reports-mail.mp4))
 
 ## What VRMachine is for
 
