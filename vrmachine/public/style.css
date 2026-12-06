@@ -430,3 +430,69 @@ textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px
 .sb-apps { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; align-items: center; }
 .sb-apps label { flex: 0 1 260px; }
 .sb-apps .hint { flex: 1 1 240px; }
+
+/* ---- Reports and Plugins ---- */
+.rp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px; }
+.rp-grow { flex: 1 1 260px; }
+.rp-pick { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+.rp-pick select { min-height: 32px; }
+.rp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 12px 0 18px; }
+.rp-tile { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #0d1318; }
+.rp-count { font: 600 26px var(--mono); line-height: 1.1; }
+.rp-label { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+.rp-tile.rp-bad { border-color: #6b3b3b; }
+.rp-tile.rp-bad .rp-count { color: var(--bad); }
+.rp-tile.rp-warn { border-color: #6b5320; }
+.rp-tile.rp-warn .rp-count { color: var(--warn); }
+.rp-tile.rp-ok .rp-count { color: var(--ok); }
+.rp-table { margin-bottom: 8px; }
+.rp-table td .hint { margin-top: 2px; word-break: break-word; }
+.rp-empty { margin: 4px 0 18px; }
+#tab-reports .panel-title { margin-top: 14px; }
+.pl-card { border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin-top: 12px; background: #0d1318; max-width: 920px; }
+.pl-head { display: flex; align-items: center; gap: 12px; }
+.pl-title { font-size: 16px; font-weight: 600; }
+.pl-group { border: 1px solid #1f2830; border-radius: 8px; margin: 12px 0 0; padding: 10px 14px 14px; }
+.pl-group legend { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; padding: 0 6px; }
+.pl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 16px; }
+.pl-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.pl-field input, .pl-field select { min-height: 32px; }
+.pl-field input[type="number"], .pl-field input[type="password"] {
+  background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+  padding: 7px 9px; font: 13px var(--mono); min-width: 0;
+}
+.pl-check { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text); }
+.pl-check input { margin-top: 3px; flex: none; }
+.pl-enable { margin-top: 10px; font-weight: 600; }
+.pl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.meta.is-bad { color: var(--bad); }
+
+/* ---- the editor's color layer and the Harden list ---- */
+.sb-colorbox { position: relative; }
+.sb-colors {
+  position: absolute; inset: 0; margin: 0; overflow: hidden; pointer-events: none;
+  background: var(--bg); color: var(--text); font: 12.5px/1.5 var(--mono);
+  border: 1px solid transparent; border-radius: 6px; padding: 7px 9px; white-space: pre; tab-size: 2;
+}
+.sb-colorbox .sb-text { position: relative; background: transparent; color: transparent; caret-color: var(--text); }
+.sb-colorbox .sb-text::selection { background: rgba(108, 182, 255, 0.35); color: transparent; }
+.sb-colorbox .sb-text::placeholder { color: var(--muted); }
+.y-id { color: #f2c66d; font-weight: 600; }
+.y-fun { color: #c9a0ff; }
+.y-key { color: #6cb6ff; }
+.y-str { color: #9ad17c; }
+.y-num, .y-const { color: #f29e74; }
+.y-com { color: #6b7785; font-style: italic; }
+.y-jinja { color: #ff8fb1; }
+.y-punct { color: #8a98a6; }
+.sb-harden { display: block; }
+.sb-harden-toggle { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; }
+.sb-harden-toggle input, .sb-harden-item input { margin-top: 3px; flex: none; }
+.sb-harden-list { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.sb-harden-item { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; }
+.sb-harden-item > span { display: flex; flex-direction: column; gap: 2px; }
+.sb-harden-name { font-weight: 600; }
+.sb-harden-caution { color: var(--warn); }
+.sb-harden-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.sb-harden label { flex: none; }
+.sb-harden .hint { flex: none; }

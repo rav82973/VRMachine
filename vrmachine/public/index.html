@@ -90,6 +90,8 @@
         <button class="tab" type="button" role="tab" data-tab="git">Git</button>
         <button class="tab" type="button" role="tab" data-tab="cloudinit">Cloud-init</button>
         <button class="tab" type="button" role="tab" data-tab="assistant">Assistant</button>
+        <button class="tab" type="button" role="tab" data-tab="reports">Reports</button>
+        <button class="tab" type="button" role="tab" data-tab="plugins">Plugins</button>
       </div>
 
       <div id="tab-commands" class="tab-panel">
@@ -170,7 +172,8 @@
               <span id="sb-path" class="mono">No file open</span>
               <span id="sb-url" class="hint mono"></span>
             </div>
-            <textarea id="sb-text" class="sb-text" spellcheck="false" wrap="off" placeholder="Open a file on the left, or build one with the steps above. What you build lands here first, so you can read and change it before it is saved."></textarea>
+            <div class="sb-colorbox"><pre id="sb-colors" class="sb-colors" aria-hidden="true"></pre>
+            <textarea id="sb-text" class="sb-text" spellcheck="false" wrap="off" placeholder="Open a file on the left, or build one with the steps above. What you build lands here first, so you can read and change it before it is saved."></textarea></div>
             <div class="sb-actions">
               <button id="sb-save" class="btn btn-primary" type="button" disabled>Save to the master</button>
               <button id="sb-check" class="btn" type="button" disabled title="The minion reads the state file without running it. Finds YAML and Jinja mistakes.">Check</button>
@@ -181,6 +184,9 @@
                 <select id="sb-target" title="Which minion the dry run and the apply go to"></select>
               </label>
               <span class="bus-spacer"></span>
+              <button id="sb-download" class="btn" type="button" disabled title="Saves what is in the editor as a YAML file in your Downloads folder.">Download</button>
+              <label class="inline check" title="Tick this to keep a copy in the states folder of the repository"><input id="sb-git-check" type="checkbox"> states folder</label>
+              <button id="sb-git-save" class="btn" type="button" disabled title="Saves what is in the editor to the states folder of the repository on this PC, and commits it when that folder is a Git clone. Tick the box first.">Git-Save</button>
               <button id="sb-clear" class="btn" type="button" disabled title="Empties the editor so you can start over. The file on the master stays as it is until you save.">Clear</button>
             </div>
             <div id="sb-note" class="meta"></div>
@@ -212,6 +218,12 @@
         <pre id="ci-log" class="output output-file" tabindex="0"></pre>
       </div>
 
+      <div id="tab-reports" class="tab-panel" hidden>
+        <div id="reports-body"></div>
+      </div>
+      <div id="tab-plugins" class="tab-panel" hidden>
+        <div id="plugins-body"></div>
+      </div>
       <div id="tab-assistant" class="tab-panel" hidden>
         <div class="assistant-head">
           <span id="ai-status" class="pill pill-muted">Looking for Lemonade...</span>
@@ -247,5 +259,6 @@
   <script src="/vendor/addon-fit.js"></script>
   <script src="/app.js"></script>
   <script src="/builder.js"></script>
+  <script src="/reports.js"></script>
 </body>
 </html>

@@ -11,6 +11,8 @@ to do when something fails.
 [Adding minions](#adding-minions) ·
 [Git for the state files](#git-for-the-state-files) ·
 [The State Builder](#the-state-builder) ·
+[Reports](#reports) ·
+[Plugins](#plugins) ·
 [The assistant](#the-assistant-lemonade-and-a-qwen-model) ·
 [Safety notes](#safety-notes-for-this-lab) ·
 [The same steps by hand](#the-same-steps-by-hand) ·
@@ -98,6 +100,10 @@ user-data it was given (passwords hidden) and the end of its output log.
   latest exchange also flashes on the link between the two machines.
 - **Git**: source control for `/srv/salt` on the master (see below).
 - **Assistant**: plain-language requests through a local Lemonade model (see below).
+- **Reports**: the security and beacon events that arrived and the states that
+  were run, with totals, a filter per minion and a CSV download (see below).
+- **Plugins**: optional add-ons. The e-mail plugin sends a mail when something
+  happens that you asked to hear about (see below).
 
 To write your own state, use the State Builder tab. You can also do it by
 hand: open a Root terminal on the master, create `/srv/salt/<name>.sls` (or
@@ -197,7 +203,8 @@ A "formula" is one folder per thing you manage, for example `web`.
    add source files. "Choose a file from this PC" loads a text file of up to
    200 KB into the editor; Windows line ends are converted when it is saved.
    The list shows every file with the `salt://` address a state uses for it.
-2. **States**: for a quick start, pick an app from the **Apps** list (below).
+2. **States**: for a quick start, pick an app from the **Apps** list (below)
+   or tick **Harden** for ready-made hardening rules (below).
    For a state of your own, pick a state module and function, fill in its
    arguments, add requisites (require, watch, onchanges) and add the state to
    the file. The form and the documentation come from the **state library**
@@ -223,6 +230,10 @@ A "formula" is one folder per thing you manage, for example `web`.
    buttons under the editor work on the master: Check uses
    `salt-run state.orchestrate_show_sls`, Dry run adds `test=True`, and
    "Run on the master" starts `salt-run state.orchestrate orch.<name>`.
+
+The editor colors YAML and Jinja as you type (state IDs, functions, argument
+names, text, numbers, comments). Python and other source files are shown
+plain.
 
 Under the editor: **Check** lets the minion read the state file without
 running it (`state.show_sls`), which finds YAML and Jinja mistakes. **Dry run**
@@ -254,6 +265,65 @@ and **Apply**. The list works before the state library is loaded.
   not put in the same file: both use port 80 and the same start page.
 - **Undo** behind the note takes the app out again; **Clear** empties the
   editor.
+
+### Download and Git-Save
+
+- **Download** saves the text of the editor, saved on the master or not, as a
+  file in your browser's download folder. A state is named after its formula
+  and gets the ending `.yaml` (`web.yaml`, `beacons-disk.yaml`); Salt itself
+  expects `.sls`, so rename it if you copy it to a master by hand. Other
+  files, such as a beacon module, keep their own name.
+- **Git-Save** works when the "states folder" box next to it is ticked. It
+  writes the text of the editor into the `states` folder of the kit on this
+  PC, under the same folders as on the master: `/srv/salt/web/init.sls`
+  becomes `states/web/init.sls`, files from `/srv/pillar` go to
+  `states/_pillar` and files from `/srv/reactor` to `states/_reactor`.
+- If the kit is a Git clone of the repository, Git-Save then commits that one
+  file with the message "Save states/... from the State Builder". Other
+  changes in the clone are left alone. If the file is the same as in the last
+  commit, nothing is committed.
+- Git-Save never pushes. Use your Git tool or `git push` for that.
+- If the kit came from the zip file, it is not a Git clone: the file is still
+  written to the `states` folder, and the note under the editor says that
+  nothing was committed.
+- Read a state before you commit it. A state can hold passwords or keys, and
+  those do not belong in a repository.
+- This is separate from the Git tab, which keeps `/srv/salt` on the master in
+  a repository of its own.
+
+### Harden: hardening rules for Ubuntu
+
+Tick **Harden** in step 2 and ten rules are listed, all ticked. Untick what
+you do not want and press "Add the ticked rules to the file".
+
+| Rule | What it writes on the minion |
+|---|---|
+| Install security updates automatically | the package `unattended-upgrades` and `/etc/apt/apt.conf.d/20auto-upgrades` |
+| SSH: no direct login as root | `/etc/ssh/sshd_config.d/00-harden-root.conf` |
+| SSH: fewer password tries, no empty passwords, idle sessions end | `/etc/ssh/sshd_config.d/00-harden-settings.conf` |
+| Network: ignore redirects and forged addresses | `/etc/sysctl.d/60-harden-network.conf` |
+| Kernel: hide its memory layout and its log | `/etc/sysctl.d/60-harden-kernel.conf` |
+| Passwords: at least 12 characters, not a dictionary word | the package `libpam-pwquality` and `/etc/security/pwquality.conf.d/50-harden.conf` |
+| Remove old network tools | removes telnet, the rsh tools, talk and the NIS client if they are installed |
+| Lock down the files that hold accounts and passwords | owner and permissions of `/etc/passwd`, `/etc/group`, `/etc/shadow`, `/etc/gshadow`, `/etc/ssh/sshd_config`, `/etc/crontab` and the `/etc/cron.*` folders |
+| Block kernel modules that servers do not need | `/etc/modprobe.d/harden-unused.conf` |
+| No core dumps | `/etc/security/limits.d/60-harden-core.conf` |
+
+- All state IDs start with `harden_`. A file that already holds such states
+  does not get a second set: delete the block or press Clear first.
+- With an SSH rule ticked, two more states are added: `sshd -t` checks the
+  settings as a whole, and only then is the SSH server told to read them. With
+  a kernel or network rule ticked, one more state loads the settings at once.
+- The SSH files start with `00` so that they are read before the lab's own
+  settings file (`01-vrmachine.conf`), which allows root logins.
+- VRMachine logs in as the `sshUser` account and becomes root with sudo, so
+  "no direct login as root" does not affect it. If `sshUser` is empty, the
+  lab logs in as root and that rule is not ticked.
+- Nothing here sets up a firewall or switches password logins off. Both can
+  cut VRMachine off from a VM, so they are left for you to add on purpose.
+- To take a rule back, delete its block from the state file and remove the
+  file it wrote on the minion; for an SSH or kernel rule, restart the VM or
+  reload the service afterwards.
 
 ### A beacon of your own (CUSTOM)
 
@@ -384,6 +454,69 @@ A draft only lands in the editor. VRMachine warns when a draft uses a function
 the minion does not have. Read it, then Check and Dry run before you apply it:
 a local model can be wrong.
 
+## Reports
+
+The Reports tab lists what happened in the lab. VRMachine keeps one listener
+of its own on the master's event bus (`salt-run state.event`) for as long as
+it runs, and writes what matters to `vrmachine/data/history.jsonl`.
+
+| It keeps | From which event | What is stored |
+|---|---|---|
+| Security findings | a beacon event that carries a `severity` (high, medium or info), as `anomaly_watch` sends | time, minion, beacon, kind of finding, severity, the one-line summary, up to ten reasons, the tag |
+| Other beacon events | every other `salt/beacon/...` event | time, minion, beacon, what it reported, the tag |
+| State runs | the minion's answer to `state.apply`, `state.sls` or `state.highstate` | time, minion, state, dry run or not, how many states ran, changed and failed, the first error |
+| Orchestrations | the answer to `salt-run state.orchestrate` | time, name, dry run or not, succeeded or failed |
+| Minion keys | `salt/auth` with a key that is waiting or was refused | time, the name the machine gave; at most one entry per ten minutes for the same machine |
+
+Ordinary commands (`test.ping`, `cmd.run`, checks) are not kept.
+
+- The tiles count everything in the chosen period; "states applied without a
+  failure" and "runs that failed" do not overlap, and a failed dry run counts
+  as a run that failed.
+- Each list shows the newest 200 entries. "Download as CSV" has everything
+  that matches the period and the minion, up to 2,000 entries.
+- The history holds up to 5,000 entries; when it is full the oldest 1,000 go.
+- "Clear the history" asks once more and then deletes the file.
+- The pill at the top says whether the listener is connected. While the
+  master is stopped it reads "Not recording" and VRMachine tries again every
+  15 seconds. Events from that time are not fetched later.
+
+## Plugins
+
+A plugin is a folder under `vrmachine/plugins/`. VRMachine loads every plugin
+it finds there when it starts, and each one is off until it is switched on in
+the Plugins tab. To remove a plugin for good, delete its folder and restart
+VRMachine. Settings are stored in `vrmachine/data/plugins.json`, which Git
+ignores.
+
+### The e-mail plugin
+
+| Setting | Meaning |
+|---|---|
+| Mail server, port | The SMTP server that takes your mail, for example the one of your mail provider |
+| Encryption | STARTTLS (the usual choice, port 587), TLS from the start (port 465), or none. "None" with a user name and password is only accepted for a mail server on this PC |
+| User name, password | The login of the mail server. Leave both empty if it asks for none |
+| Sender address, Send to | One sender, up to ten receivers |
+| Security findings | high only, medium and high, all, or none |
+| A state or an orchestration that failed | On by default |
+| An unknown machine asking to join | On by default |
+| Every other beacon event, every applied state | Off by default |
+| At most this many mails per hour | 20 by default, at most 200 |
+
+- **Save and send a test** saves what is on the screen and sends one test
+  mail. The line below the buttons says what the mail server answered.
+- The password is never shown again after saving. Leave the field empty to
+  keep the stored one; "Forget the stored password" removes it.
+- The certificate of the mail server is checked. A server with a certificate
+  that cannot be verified gets no mail and no password.
+- When the limit per hour is reached, further events are held back. The next
+  mail that goes out says how many, and the Reports tab has all of them.
+- If a mail cannot be sent, the Plugins tab shows the reason under "Last
+  action". Nothing is queued for later; the event stays in the report.
+- The plugin works with any mail server that speaks SMTP with a user name and
+  password. Providers that only allow sign-in through a browser (OAuth) need
+  an app password, if they offer one.
+
 ## The assistant (Lemonade and a Qwen model)
 
 The Assistant tab talks to Lemonade Server on this PC through its
@@ -420,6 +553,13 @@ Small local models make mistakes: check a proposed command before you run it.
   accepted automatically (by default: the minion VM's name).
 - The assistant can only propose one checked Salt command at a time, and
   commands that change something never run without your click.
+- The e-mail plugin is the one part of VRMachine that sends facts about the
+  lab to another computer: the mail server you name. Its password is stored in
+  `vrmachine/data/plugins.json` as it is, like the lab passwords in the config
+  file. Use an app password for it.
+- The history in `vrmachine/data/history.jsonl` holds what the beacons
+  reported, including user names and addresses from login findings. It stays
+  on this PC.
 - A beacon module of your own is Python that every minion runs as root.
   VRMachine parses it before it is saved, which finds mistakes, but it cannot
   judge what the code does. Nothing is registered until you press "Save and

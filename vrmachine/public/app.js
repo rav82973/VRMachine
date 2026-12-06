@@ -538,7 +538,7 @@
     for (const tab of document.querySelectorAll('.workbench .tab')) {
       tab.classList.toggle('is-active', tab.dataset.tab === name);
     }
-    for (const panel of ['commands', 'states', 'builder', 'keys', 'git', 'cloudinit', 'assistant']) {
+    for (const panel of ['commands', 'states', 'builder', 'keys', 'git', 'cloudinit', 'assistant', 'reports', 'plugins']) {
       $('#tab-' + panel).hidden = panel !== name;
     }
     if (name === 'states') loadStates();
@@ -547,6 +547,8 @@
     if (name === 'assistant') loadAssistant();
     if (name === 'cloudinit') renderCloudInitPicker();
     if (name === 'builder' && window.VRMBuilder) window.VRMBuilder.show();
+    if (name === 'reports' && window.VRMReports) window.VRMReports.showReports();
+    if (name === 'plugins' && window.VRMReports) window.VRMReports.showPlugins();
   }
 
   // ---- terminals -------------------------------------------------------------------------
