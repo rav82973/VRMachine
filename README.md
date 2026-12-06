@@ -17,9 +17,10 @@ passes between the machines, and set up monitoring that acts by itself.
 
 ## See it in action
 
-Eight short recordings, made on a test lab. The names and addresses in them are
-examples. The waiting has been cut out, so Salt looks faster here than it is.
-Each recording is also in the repository as an MP4 file.
+Nine recordings, made on a test lab. The names and addresses in them are
+examples, and where a real address showed, it is covered. The waiting has been
+cut out, so Salt looks faster here than it is. Each recording is also in the
+repository as an MP4 file.
 
 ### 1. A master and a minion, talking
 
@@ -129,6 +130,49 @@ the totals at the top, the two findings with their reasons, and every run with
 its outcome, filtered by minion once. Three of these events were mailed: the
 failed state and the two findings.
 ([MP4](docs/images/vrmachine-reports-mail.mp4))
+
+### 9. A walk through the State Builder
+
+![Recording: the Apps list, the Harden rules, a pkg state built from the module list, and a beacon state, all in the State Builder](docs/images/vrmachine-state-builder-demo.gif)
+
+This one was recorded by hand on a running lab and moves through several State
+Builder features in one go. The preview above plays at three times the speed;
+the MP4 plays at normal speed and in full size.
+
+The Apps list puts Apache's three states into the editor. The editor is
+cleared, and ticking "Harden" lists the ten hardening rules; "Add the ticked
+rules to the file" writes all ten, sixteen states, as colored YAML. After
+another clear, a state is built from scratch: `pkg` from the list of state
+modules, `pkg.installed` from its functions, `cron` as the package name, and,
+after "Show all 14 arguments", `allow_updates` set to True:
+
+```yaml
+labtest_pkg_installed:
+  pkg.installed:
+    - name: cron
+    - allow_updates: True
+```
+
+Step 4 then makes a beacon that watches the cron service: the `service`
+beacon, checking every second and reporting only when the service starts or
+stops. "Create the beacon state" writes it as a new file:
+
+```yaml
+beacon_service:
+  beacon.present:
+    - name: service
+    - save: True
+    - services:
+        cron:
+          onchangeonly: True
+    - interval: 1
+```
+
+With "states folder" ticked, "Git-Save" stores the file as
+`states/beacons/service.sls` in the kit's folder on the PC. In this recording
+VRMachine could not reach Git, so the file was saved but not committed. When
+VRMachine finds Git, the same button also commits the file and pushes it.
+([MP4](docs/images/vrmachine-state-builder-demo.mp4))
 
 ## What VRMachine is for
 
