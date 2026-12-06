@@ -205,5 +205,121 @@ class BeaconFiles(unittest.TestCase):
         self.assertEqual(args[2:], [{"loadavg": ["all"]}, {"time": ["all"]}, {"interval": 60}])
 
 
+class OrchestrationFiles(unittest.TestCase):
+    def test_steps_targets_and_links(self):
+        text = build("renderOrchestration", {"name": "deploy", "steps": [
+            {"id": "database", "kind": "state", "target": "db*", "sls": "postgres"},
+            {"id": "application", "kind": "state", "target": "web1, web2", "targetType": "list", "sls": "web app.config", "batch": "1", "relation": "require"},
+            {"id": "everything", "kind": "state", "target": "os_family:Debian", "targetType": "grain", "highstate": True, "batch": "25%"},
+            {"id": "restart", "kind": "function", "target": "*", "fun": "cmd.run", "args": "systemctl restart app\nrunas=root\ntimeout=30", "relation": "onchanges"},
+            {"id": "wait_back", "kind": "wait", "tag": "salt/minion/*/start", "ids": "web1 web2", "timeout": "600", "relation": "require"},
+            {"id": "part_two", "kind": "runner", "fun": "state.orchestrate", "args": "mods=orch.part_two", "relation": "require"},
+            {"id": "warn", "kind": "function", "target": "{{ pillar['who'] }}", "fun": "cmd.run", "args": "logger \"it failed\"", "relation": "onfail"},
+        ]})
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        data = yaml.safe_load(env.from_string(text).render(pillar={"who": "web1"}))
+        self.assertEqual(list(data), ["database", "application", "everything", "restart", "wait_back", "part_two", "warn"])
+        self.assertEqual(data["database"], {"salt.state": [{"tgt": "db*"}, {"sls": ["postgres"]}]})
+        self.assertEqual(data["application"], {"salt.state": [{"tgt": ["web1", "web2"]}, {"tgt_type": "list"}, {"sls": ["web", "app.config"]}, {"batch": 1},
+                                                              {"require": [{"salt": "database"}]}]})
+        self.assertEqual(data["everything"], {"salt.state": [{"tgt": "os_family:Debian"}, {"tgt_type": "grain"}, {"highstate": True}, {"batch": "25%"}]})
+        self.assertEqual(data["restart"], {"salt.function": [{"name": "cmd.run"}, {"tgt": "*"}, {"arg": ["systemctl restart app"]},
+                                                             {"kwarg": {"runas": "root", "timeout": 30}}, {"onchanges": [{"salt": "everything"}]}]})
+        self.assertEqual(data["wait_back"], {"salt.wait_for_event": [{"name": "salt/minion/*/start"}, {"id_list": ["web1", "web2"]}, {"timeout": 600},
+                                                                     {"require": [{"salt": "restart"}]}]})
+        self.assertEqual(data["part_two"], {"salt.runner": [{"name": "state.orchestrate"}, {"mods": "orch.part_two"}, {"require": [{"salt": "wait_back"}]}]})
+        self.assertEqual(data["warn"], {"salt.function": [{"name": "cmd.run"}, {"tgt": "web1"}, {"arg": ['logger "it failed"']}, {"onfail": [{"salt": "part_two"}]}]})
+
+
+class OrchestrationNotes(unittest.TestCase):
+    """Every example in the notes the model is given must itself be valid YAML after Jinja."""
+
+    def test_examples_in_the_notes_parse(self):
+        script = "const k = require(process.argv[1]); console.log(JSON.stringify(k.TOPICS.orchestration.sections.map((s) => ({id: s.id, text: s.text}))));"
+        proc = subprocess.run(["node", "-e", script, os.path.join(HERE, "..", "lib", "saltknowledge.js")], capture_output=True, text=True, check=True)
+        checked = 0
+        for section in json.loads(proc.stdout):
+            block = []
+            for line in section["text"] + [""]:
+                looks_like_yaml = bool(line) and (line[0].isalpha() or line[0] in " {#") and not line.startswith(("Arguments", "Here ", "It ", "A ", "An ", "The ", "Use ", "Only ", "To ", "So ", "Jinja ", "Minion ", "Put ", "Run ", "Dry ", "See ", "Pass ", "Other ", "Steps ", "Inside ", "Common ", "salt.", "event_id", "require ", "onchanges ", "onfail ", "failhard", "parallel", "tgt_type ", "batch:"))
+                is_example = looks_like_yaml and (line.startswith(("  ", "{%", "#")) or line.rstrip().endswith(":"))
+                if is_example:
+                    block.append(line)
+                    continue
+                if len(block) >= 3 and any(part.strip().startswith("salt.") or part.strip().startswith("runner.") for part in block):
+                    margin = min(len(part) - len(part.lstrip()) for part in block if part.strip())
+                    text = "\n".join(part[margin:] for part in block)
+                    env = jinja2.Environment()
+                    rendered = env.from_string(text).render(pillar={"minion": "web3"}, data={"id": "web3"}, salt={"saltutil.runner": lambda *a, **k: ["web1", "web2"]})
+                    parsed = yaml.safe_load(rendered)
+                    self.assertIsInstance(parsed, dict, section["id"] + ": " + text[:60])
+                    for step_id, body in parsed.items():
+                        self.assertIsInstance(body, dict, "%s: step %s" % (section["id"], step_id))
+                        for function, arguments in body.items():
+                            self.assertRegex(function, r"^(salt|runner)\.[a-z_.]+$")
+                            self.assertIsInstance(arguments, list, "%s: %s" % (section["id"], function))
+                    checked += 1
+                block = []
+        self.assertGreaterEqual(checked, 8)
+
+
+class ReadyMadeApps(unittest.TestCase):
+    """The states behind the "Apps" list (lib/appstates.js), read the way a minion reads them."""
+
+    APPS = os.path.join(HERE, "..", "lib", "appstates.js")
+
+    def call(self, function, *arguments):
+        script = "const b = require(process.argv[1]); const a = JSON.parse(process.argv[2]); console.log(JSON.stringify(b[process.argv[3]](...a)));"
+        proc = subprocess.run(["node", "-e", script, self.APPS, json.dumps(arguments), function], capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise AssertionError(proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "node failed")
+        return json.loads(proc.stdout)
+
+    def test_every_app_is_valid_yaml_with_requisites_that_exist(self):
+        listed = self.call("list")
+        self.assertEqual([item["id"] for item in listed], ["nginx", "apache", "mysql", "postgresql", "redis"])
+        for item in listed:
+            made = self.call("add", "", item["id"])
+            parsed = yaml.safe_load(jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(made["content"]).render(grains={"id": "web1"}))
+            self.assertEqual(list(parsed), item["states"], item["id"])
+            for state_id, body in parsed.items():
+                self.assertEqual(len(body), 1, state_id)
+                (function, items), = body.items()
+                self.assertIn(function, ("pkg.installed", "file.managed", "service.running"), state_id)
+                args = arguments(items)
+                self.assertIsInstance(args["name"], str, state_id)
+                for kind in ("require", "watch"):
+                    for link in args.get(kind, []):
+                        (module, target), = link.items()
+                        self.assertIn(target, parsed, "%s: %s names a state that is not there" % (state_id, kind))
+                        self.assertTrue(list(parsed[target])[0].startswith(module + "."), "%s: %s: %s is not a %s state" % (state_id, kind, target, module))
+                if function == "service.running":
+                    self.assertIs(args["enable"], True, state_id)
+                if function == "file.managed":
+                    self.assertEqual(args["mode"], "0644", state_id)       # text, not the number 644
+                    self.assertTrue(args["contents"].endswith("\n") and len(args["contents"]) > 20, state_id)
+
+    def test_the_pages_and_settings_are_what_the_apps_expect(self):
+        def state(app, state_id):
+            made = self.call("add", "", app)
+            parsed = yaml.safe_load(jinja2.Environment().from_string(made["content"]).render(grains={"id": "web1"}))
+            return arguments(list(parsed[state_id].values())[0])
+
+        page = state("nginx", "nginx_start_page")["contents"]
+        self.assertIn("<h1>nginx is running on web1</h1>", page)               # the minion's own name is filled in
+        self.assertTrue(page.startswith("<!doctype html>\n"))
+        self.assertIn("<h1>Apache is running on web1</h1>", state("apache", "apache_start_page")["contents"])
+        settings = state("mysql", "mysql_settings")
+        self.assertEqual(settings["name"], "/etc/mysql/mysql.conf.d/zz-salt.cnf")
+        lines = [line for line in settings["contents"].splitlines() if not line.startswith("#")]
+        self.assertEqual(lines, ["[mysqld]", "max_connections = 100"])
+        self.assertEqual(state("mysql", "mysql_service")["watch"], [{"file": "mysql_settings"}])
+
+    def test_two_apps_in_one_file_still_parse(self):
+        text = self.call("add", self.call("add", "# my states\n", "nginx")["content"], "mysql")["content"]
+        parsed = yaml.safe_load(jinja2.Environment().from_string(text).render(grains={"id": "web1"}))
+        self.assertEqual(list(parsed), ["nginx_package", "nginx_start_page", "nginx_service", "mysql_package", "mysql_settings", "mysql_service"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

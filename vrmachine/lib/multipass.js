@@ -1,5 +1,5 @@
 'use strict';
-// Thin wrapper around the multipass command line (list, start, stop, restart).
+// Thin wrapper around the multipass command line (list, start, stop, restart, launch).
 
 const { execFile } = require('child_process');
 
@@ -59,4 +59,13 @@ async function action(name, verb) {
   await run([verb, name], 300000);
 }
 
-module.exports = { list, action, ACTIONS };
+// Create a VM. options: { release, name, cpus, memory, disk, cloudInit }
+// The first launch of an Ubuntu version downloads its image, so this can take a long time.
+async function launch(options) {
+  const args = ['launch', String(options.release), '--name', String(options.name), '--cpus', String(options.cpus),
+    '--memory', String(options.memory), '--disk', String(options.disk), '--timeout', '900'];
+  if (options.cloudInit) args.push('--cloud-init', String(options.cloudInit));
+  await run(args, 25 * 60000);
+}
+
+module.exports = { list, action, launch, ACTIONS };
