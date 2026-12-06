@@ -90,6 +90,96 @@
     return !!sb.file && editorText() !== (sb.file.saved === null ? '' : sb.file.saved) && !(sb.file.saved === null && !editorText().trim());
   }
 
+  // ---- colors in the editor --------------------------------------------------------------
+  // The editor is a plain text box. A second layer under it shows the same text in color; the text of
+  // the box itself is see-through. YAML and Jinja are colored; other files (Python, HTML) stay plain.
+  const esc = (text) => text.replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[char]));
+  const span = (cls, text) => (text ? `<span class="${cls}">${esc(text)}</span>` : '');
+
+  function colorValue(text) {
+    // what follows a key or a list dash: a string, a number, a word such as True, or plain text
+    let out = '';
+    let rest = text;
+    while (rest) {
+      let match;
+      if ((match = /^(\s+)/.exec(rest))) out += match[1];
+      else if ((match = /^#.*$/.exec(rest)) && (rest === text.trimStart() || /\s$/.test(text.slice(0, text.length - rest.length)))) out += span('y-com', match[0]);
+      else if ((match = /^\{\{.*?\}\}|^\{%.*?%\}|^\{#.*?#\}/.exec(rest))) out += span('y-jinja', match[0]);
+      else if ((match = /^'(?:[^']|'')*'|^"(?:[^"\\]|\\.)*"/.exec(rest))) out += span('y-str', match[0]);
+      else if ((match = /^(?:True|False|true|false|yes|no|null|None|~)(?=\s|$)/.exec(rest))) out += span('y-const', match[0]);
+      else if ((match = /^-?\d+(?:\.\d+)?%?(?=\s|$)/.exec(rest))) out += span('y-num', match[0]);
+      else if ((match = /^[|>][+-]?(?=\s|$)/.exec(rest))) out += span('y-punct', match[0]);
+      else if ((match = /^[^\s{#'"]+|^./.exec(rest))) out += esc(match[0]);
+      rest = rest.slice(match[0].length);
+    }
+    return out;
+  }
+
+  function colorYaml(text) {
+    const out = [];
+    let block = -1;          // inside "contents: |": the indent of the key that started it
+    let comment = false;     // inside a Jinja comment that runs over several lines
+    for (const line of text.split('\n')) {
+      const indent = line.length - line.trimStart().length;
+      if (comment) {
+        out.push(span('y-com', line));
+        if (line.includes('#}')) comment = false;
+        continue;
+      }
+      if (block >= 0) {
+        if (!line.trim() || indent > block) {
+          out.push(line.replace(/(\{\{.*?\}\})|([^{]+|\{)/g, (all, jinja, plain) => (jinja ? span('y-jinja', jinja) : span('y-str', plain))));
+          continue;
+        }
+        block = -1;
+      }
+      const trimmed = line.trimStart();
+      if (trimmed.startsWith('{#') && !trimmed.includes('#}')) {
+        comment = true;
+        out.push(span('y-com', line));
+        continue;
+      }
+      if (trimmed.startsWith('#')) {
+        out.push(span('y-com', line));
+        continue;
+      }
+      if (/^\{[%#]/.test(trimmed) && /[%#]\}\s*$/.test(trimmed)) {
+        out.push(line.slice(0, indent) + span(trimmed.startsWith('{#') ? 'y-com' : 'y-jinja', trimmed));
+        continue;
+      }
+      const match = /^(\s*)(- )?((?:'[^']*'|"[^"]*"|[^\s#:'"-][^:#]*?|\{\{.*?\}\}[^:#]*?|[^\s#:'"]*\{\{.*?\}\}[^:#]*?))(:)(\s.*|)$/.exec(line);
+      if (match) {
+        const [, lead, dash, key, colon, value] = match;
+        const cls = !lead && !dash ? 'y-id' : /^[a-z_]+\.[a-z_]+$/.test(key) && !dash ? 'y-fun' : 'y-key';
+        const name = key.replace(/(\{\{.*?\}\})|([^{]+|\{)/g, (all, jinja, plain) => (jinja ? span('y-jinja', jinja) : span(cls, plain)));
+        out.push(lead + span('y-punct', dash || '') + name + span('y-punct', colon) + colorValue(value));
+        if (/^\s*[|>][+-]?\s*$/.test(value)) block = indent + (dash ? 2 : 0);
+        continue;
+      }
+      const item = /^(\s*)(- ?)(.*)$/.exec(line);
+      out.push(item && (item[2] === '- ' || !item[3]) ? item[1] + span('y-punct', item[2]) + colorValue(item[3]) : colorValue(line));
+    }
+    return out.join('\n');
+  }
+
+  const colors = { text: null, path: null };
+  function paintEditor() {
+    const box = $('#sb-text');
+    const layer = $('#sb-colors');
+    if (!box || !layer) return;
+    const path = sb.file ? sb.file.path : '';
+    if (box.value !== colors.text || path !== colors.path) {
+      colors.text = box.value;
+      colors.path = path;
+      const yaml = !path || /\.(sls|ya?ml|conf)$/.test(path) || /map\.jinja$/.test(path);
+      // The extra line break at the end keeps the last line of the layer as tall as the box's.
+      layer.innerHTML = (yaml ? colorYaml(box.value) : esc(box.value)) + '\n';
+    }
+    layer.scrollTop = box.scrollTop;
+    layer.scrollLeft = box.scrollLeft;
+  }
+  window.VRM.colorYaml = colorYaml;
+
   function refreshEditor() {
     const file = sb.file;
     const state = file ? stateName(file.path) : '';
@@ -757,6 +847,62 @@
     }
   }
 
+  // "Harden": ten ready-made hardening rules for Ubuntu. Ticking the box shows them, all ticked; the
+  // user unticks what they do not want and adds the rest to the file. It needs no state library.
+  async function addHardening(ids) {
+    const target = await stateTarget();
+    if (!target) return;
+    const before = editorText();
+    try {
+      const made = await api('/api/builder/render', { kind: 'harden', current: before, spec: { rules: ids } });
+      if (!openDraft(target, made.content, '')) return;
+      const box = $('#sb-text');
+      const line = made.content.slice(0, made.content.lastIndexOf(made.block)).split('\n').length - 1;
+      box.scrollTop = Math.max(0, line * (parseFloat(getComputedStyle(box).lineHeight) || 18) - 6);
+      note(`Added ${made.rules.length} hardening rule${made.rules.length === 1 ? '' : 's'} (${made.states} states). Press "Save to the master", then Dry run to see what would change, then Apply.`);
+      offerUndo(target, before, refreshRequisiteLists);
+      refreshRequisiteLists();
+    } catch (err) {
+      note(err.message, true);
+    }
+  }
+
+  function hardenRow() {
+    const rules = (sb.lib && sb.lib.hardening) || [];
+    if (!rules.length) return null;
+    const list = el('div', { class: 'sb-harden-list', id: 'sb-harden-list', hidden: !sb.harden });
+    const count = el('span', { class: 'hint', id: 'sb-harden-count' });
+    const boxes = rules.map((rule) => el('input', { type: 'checkbox', class: 'sb-harden-rule', value: rule.id, checked: rule.checked ? '' : null }));
+    const add = el('button', {
+      class: 'btn btn-primary', type: 'button', id: 'sb-harden-add',
+      onclick: () => addHardening(boxes.filter((box) => box.checked).map((box) => box.value)),
+    }, 'Add the ticked rules to the file');
+    const recount = () => {
+      const ticked = boxes.filter((box) => box.checked).length;
+      count.textContent = `${ticked} of ${rules.length} rules ticked`;
+      add.disabled = !ticked;
+    };
+    boxes.forEach((box) => box.addEventListener('change', recount));
+    const all = (value) => el('button', { class: 'btn btn-small', type: 'button', onclick: () => { boxes.forEach((box) => { box.checked = value; }); recount(); } }, value ? 'Tick all' : 'Untick all');
+    fill(list,
+      rules.map((rule, index) => el('label', { class: 'sb-harden-item' }, boxes[index],
+        el('span', {},
+          el('span', { class: 'sb-harden-name' }, `${index + 1}. ${rule.label}`),
+          el('span', { class: 'hint' }, rule.about),
+          rule.caution ? el('span', { class: 'hint sb-harden-caution' }, rule.caution) : null))),
+      el('div', { class: 'sb-harden-actions' }, add, count, all(true), all(false)));
+    recount();
+    const toggle = el('input', { type: 'checkbox', id: 'sb-harden', checked: sb.harden ? '' : null });
+    toggle.addEventListener('change', () => {
+      sb.harden = toggle.checked;
+      list.hidden = !toggle.checked;
+    });
+    return el('div', { class: 'sb-apps sb-harden' },
+      el('label', { class: 'sb-harden-toggle' }, toggle, el('span', {}, el('strong', {}, 'Harden'),
+        el('span', { class: 'hint' }, ` Add the ${rules.length} most common hardening rules for Ubuntu to this state file. Untick the ones you do not want.`))),
+      list);
+  }
+
   // The "Apps" list: complete sets of states for common apps. It needs no state library.
   function appsRow() {
     const apps = (sb.lib && sb.lib.apps) || [];
@@ -779,7 +925,7 @@
     const target = await stateTarget();
     if (sb.step !== 'state') return;
     if (!sb.lib || !sb.lib.summary) {    // the apps work without the state library; the form for single states needs it
-      return fill(pane(), el('p', { class: 'hint' }, 'States are added to ', code(target || 'the open state file'), '.'), appsRow(), needLibrary());
+      return fill(pane(), el('p', { class: 'hint' }, 'States are added to ', code(target || 'the open state file'), '.'), appsRow(), hardenRow(), needLibrary());
     }
     const catalog = sb.lib.catalog;
     const module = textInput({ id: 'sb-module', list: 'sb-modules', placeholder: 'type to search: pkg, file, service ...' });
@@ -811,6 +957,7 @@
       steps('For a quick start, pick an app: its states are ready to save and apply. Or pick a state module and one of its functions.', 'Fill in the arguments. The form comes from the minion, so it matches your Salt version.', 'Add the state to the file, repeat for more states, then save, check and dry-run on the right.'),
       el('p', { class: 'hint' }, 'States are added to ', code(target || 'the open state file'), '.'),
       appsRow(),
+      hardenRow(),
       el('div', { class: 'sb-chips' }, el('span', { class: 'hint' }, 'Common: '), common.map(([m, f, label]) =>
         el('button', { class: 'chip', type: 'button', onclick: () => { module.value = m; pickModule(m, f); } }, label))),
       el('datalist', { id: 'sb-modules' }, catalog.map((item) => el('option', { value: item.module }, item.doc))),
@@ -1649,6 +1796,10 @@
   });
   $('#sb-lib-load').addEventListener('click', buildLibrary);
   $('#sb-text').addEventListener('input', refreshEditor);
+  $('#sb-text').addEventListener('input', paintEditor);
+  $('#sb-text').addEventListener('scroll', paintEditor);
+  setInterval(paintEditor, 250);      // the text is also set by the buttons, which fire no event
+  paintEditor();
   $('#sb-save').addEventListener('click', save);
   $('#sb-check').addEventListener('click', check);
   $('#sb-dry').addEventListener('click', () => run(true));

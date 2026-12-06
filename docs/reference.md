@@ -203,7 +203,8 @@ A "formula" is one folder per thing you manage, for example `web`.
    add source files. "Choose a file from this PC" loads a text file of up to
    200 KB into the editor; Windows line ends are converted when it is saved.
    The list shows every file with the `salt://` address a state uses for it.
-2. **States**: for a quick start, pick an app from the **Apps** list (below).
+2. **States**: for a quick start, pick an app from the **Apps** list (below)
+   or tick **Harden** for ready-made hardening rules (below).
    For a state of your own, pick a state module and function, fill in its
    arguments, add requisites (require, watch, onchanges) and add the state to
    the file. The form and the documentation come from the **state library**
@@ -229,6 +230,10 @@ A "formula" is one folder per thing you manage, for example `web`.
    buttons under the editor work on the master: Check uses
    `salt-run state.orchestrate_show_sls`, Dry run adds `test=True`, and
    "Run on the master" starts `salt-run state.orchestrate orch.<name>`.
+
+The editor colors YAML and Jinja as you type (state IDs, functions, argument
+names, text, numbers, comments). Python and other source files are shown
+plain.
 
 Under the editor: **Check** lets the minion read the state file without
 running it (`state.show_sls`), which finds YAML and Jinja mistakes. **Dry run**
@@ -260,6 +265,40 @@ and **Apply**. The list works before the state library is loaded.
   not put in the same file: both use port 80 and the same start page.
 - **Undo** behind the note takes the app out again; **Clear** empties the
   editor.
+
+### Harden: hardening rules for Ubuntu
+
+Tick **Harden** in step 2 and ten rules are listed, all ticked. Untick what
+you do not want and press "Add the ticked rules to the file".
+
+| Rule | What it writes on the minion |
+|---|---|
+| Install security updates automatically | the package `unattended-upgrades` and `/etc/apt/apt.conf.d/20auto-upgrades` |
+| SSH: no direct login as root | `/etc/ssh/sshd_config.d/00-harden-root.conf` |
+| SSH: fewer password tries, no empty passwords, idle sessions end | `/etc/ssh/sshd_config.d/00-harden-settings.conf` |
+| Network: ignore redirects and forged addresses | `/etc/sysctl.d/60-harden-network.conf` |
+| Kernel: hide its memory layout and its log | `/etc/sysctl.d/60-harden-kernel.conf` |
+| Passwords: at least 12 characters, not a dictionary word | the package `libpam-pwquality` and `/etc/security/pwquality.conf.d/50-harden.conf` |
+| Remove old network tools | removes telnet, the rsh tools, talk and the NIS client if they are installed |
+| Lock down the files that hold accounts and passwords | owner and permissions of `/etc/passwd`, `/etc/group`, `/etc/shadow`, `/etc/gshadow`, `/etc/ssh/sshd_config`, `/etc/crontab` and the `/etc/cron.*` folders |
+| Block kernel modules that servers do not need | `/etc/modprobe.d/harden-unused.conf` |
+| No core dumps | `/etc/security/limits.d/60-harden-core.conf` |
+
+- All state IDs start with `harden_`. A file that already holds such states
+  does not get a second set: delete the block or press Clear first.
+- With an SSH rule ticked, two more states are added: `sshd -t` checks the
+  settings as a whole, and only then is the SSH server told to read them. With
+  a kernel or network rule ticked, one more state loads the settings at once.
+- The SSH files start with `00` so that they are read before the lab's own
+  settings file (`01-vrmachine.conf`), which allows root logins.
+- VRMachine logs in as the `sshUser` account and becomes root with sudo, so
+  "no direct login as root" does not affect it. If `sshUser` is empty, the
+  lab logs in as root and that rule is not ticked.
+- Nothing here sets up a firewall or switches password logins off. Both can
+  cut VRMachine off from a VM, so they are left for you to add on purpose.
+- To take a rule back, delete its block from the state file and remove the
+  file it wrote on the minion; for an SSH or kernel rule, restart the VM or
+  reload the service afterwards.
 
 ### A beacon of your own (CUSTOM)
 

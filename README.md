@@ -196,6 +196,10 @@ written into an editor next to the form. Nothing reaches the master until you
 press "Save to the master", and nothing changes a minion until you press
 "Apply".
 
+The editor colors what you write: state IDs, state functions, argument
+names, text, numbers, comments and Jinja each have their own color, so a
+misplaced colon or a missing quote stands out.
+
 Under the editor are the buttons in the order you would use them. **Check**
 lets the minion read the file without running it, which finds mistakes in the
 YAML. **Dry run** shows what would change. **Apply** runs it. **Clear** empties
@@ -243,6 +247,57 @@ nginx_service:
 
 Save it, apply it, and the minion serves the page. The text in the editor is
 yours to change before you save.
+
+### Harden: ten rules that make Ubuntu harder to break into
+
+Next to the Apps list is a checkbox called **Harden**. Tick it and ten
+hardening rules appear, all ticked. Untick the ones you do not want and press
+"Add the ticked rules to the file". They land in the editor as ordinary
+states, so you read them, try them with a dry run and apply them like
+anything else.
+
+1. Install security updates automatically.
+2. SSH: no direct login as root.
+3. SSH: fewer password tries, no empty passwords, idle sessions end.
+4. Network: ignore redirects and forged addresses.
+5. Kernel: hide its memory layout and its log from ordinary users.
+6. Passwords: at least 12 characters, not a dictionary word.
+7. Remove old network tools that send passwords unencrypted.
+8. Lock down the files that hold accounts and passwords.
+9. Block kernel modules that servers do not need.
+10. No core dumps.
+
+A rule is short. This is the second one, together with the check that
+protects you from a typing mistake in the SSH settings: the server only reads
+the new settings after `sshd -t` has accepted them.
+
+```yaml
+harden_ssh_root:
+  file.managed:
+    - name: /etc/ssh/sshd_config.d/00-harden-root.conf
+    - mode: '0600'
+    - contents: |
+        PermitRootLogin no
+
+harden_ssh_check:
+  cmd.run:
+    - name: sshd -t
+    - onchanges:
+      - file: harden_ssh_root
+
+harden_ssh_reload:
+  cmd.run:
+    - name: systemctl try-reload-or-restart ssh
+    - onchanges:
+      - cmd: harden_ssh_check
+```
+
+The rules were chosen so that they do not lock VRMachine out of the lab:
+none of them touches the firewall or switches password logins off. If your
+lab logs in as root, the rule against root logins is not ticked and says why.
+They follow what the common Ubuntu hardening guides ask for first. They are a
+starting point, not a certified baseline, and a dry run before applying is
+worth the click.
 
 ### The event bus
 

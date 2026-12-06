@@ -466,3 +466,33 @@ textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px
 .pl-enable { margin-top: 10px; font-weight: 600; }
 .pl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .meta.is-bad { color: var(--bad); }
+
+/* ---- the editor's color layer and the Harden list ---- */
+.sb-colorbox { position: relative; }
+.sb-colors {
+  position: absolute; inset: 0; margin: 0; overflow: hidden; pointer-events: none;
+  background: var(--bg); color: var(--text); font: 12.5px/1.5 var(--mono);
+  border: 1px solid transparent; border-radius: 6px; padding: 7px 9px; white-space: pre; tab-size: 2;
+}
+.sb-colorbox .sb-text { position: relative; background: transparent; color: transparent; caret-color: var(--text); }
+.sb-colorbox .sb-text::selection { background: rgba(108, 182, 255, 0.35); color: transparent; }
+.sb-colorbox .sb-text::placeholder { color: var(--muted); }
+.y-id { color: #f2c66d; font-weight: 600; }
+.y-fun { color: #c9a0ff; }
+.y-key { color: #6cb6ff; }
+.y-str { color: #9ad17c; }
+.y-num, .y-const { color: #f29e74; }
+.y-com { color: #6b7785; font-style: italic; }
+.y-jinja { color: #ff8fb1; }
+.y-punct { color: #8a98a6; }
+.sb-harden { display: block; }
+.sb-harden-toggle { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; }
+.sb-harden-toggle input, .sb-harden-item input { margin-top: 3px; flex: none; }
+.sb-harden-list { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.sb-harden-item { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; }
+.sb-harden-item > span { display: flex; flex-direction: column; gap: 2px; }
+.sb-harden-name { font-weight: 600; }
+.sb-harden-caution { color: var(--warn); }
+.sb-harden-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.sb-harden label { flex: none; }
+.sb-harden .hint { flex: none; }
