@@ -7,7 +7,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js --open",
-    "test": "node --test test/server.test.js test/lab-setup.test.js test/builder.test.js test/minions.test.js test/beacons.test.js test/apps.test.js"
+    "test": "node --test test/server.test.js test/lab-setup.test.js test/builder.test.js test/minions.test.js test/beacons.test.js test/apps.test.js test/reports.test.js"
   },
   "engines": {
     "node": ">=18"

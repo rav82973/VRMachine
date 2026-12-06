@@ -29,6 +29,8 @@ const minions = require('./lib/minions');
 const knowledge = require('./lib/saltknowledge');
 const beaconModule = require('./lib/beaconmodule');
 const appStates = require('./lib/appstates');
+const historyLog = require('./lib/history');
+const pluginHost = require('./lib/plugins');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MIME = {
@@ -63,6 +65,14 @@ function createApp(options) {
   } catch (err) {
     loginKey = null;
   }
+
+  // ---- history and plugins ----------------------------------------------------
+  // The history is built from the master's event bus by a listener that this server keeps open
+  // (watchEvents below), so it also grows while no page is open.
+  const dataDir = config.dataDir || path.join(__dirname, 'data');
+  const history = historyLog.create({ dataDir, now: options.now });
+  const plugins = pluginHost.create({ dataDir, pluginDir: options.pluginDir, now: options.now, context: options.pluginContext });
+  const watcher = { wanted: false, state: 'off', text: 'The history is not being recorded.', session: null, timer: null, seen: 0, recorded: 0 };
 
   // ---- VM lookup -----------------------------------------------------------
   let vmCache = { at: 0, list: null };
@@ -646,6 +656,19 @@ function createApp(options) {
     'GET /api/builder/knowledge': () => ({ topics: knowledge.topicList().map((topic) => Object.assign({ text: knowledge.fullText(topic.id) }, topic)) }),
     'POST /api/builder/draft': (body) => stateAssistant.draft(config, body),
     'POST /api/builder/explain': (body) => stateAssistant.explain(config, body),
+
+    // ---- reports and plugins ----
+    'GET /api/reports': (body, query) => Object.assign(
+      history.query({ days: query.get('days'), type: query.get('type') || '', minion: query.get('minion') || '', limit: query.get('limit') }),
+      { recording: { state: watcher.state, text: watcher.text } },
+    ),
+    'POST /api/reports/clear': (body) => {
+      if (body.confirm !== true) throw httpError(400, 'Clearing the history must be confirmed.');
+      return history.clear();
+    },
+    'GET /api/plugins': () => plugins.list(),
+    'POST /api/plugins/save': (body) => plugins.save(body.id, body),
+    'POST /api/plugins/test': (body) => plugins.test(body.id),
   };
 
   // ---- HTTP plumbing -------------------------------------------------------
@@ -814,6 +837,68 @@ function createApp(options) {
     });
   }
 
+  // ---- the server's own listener on the event bus ------------------------------
+  // One "salt-run state.event" on the master, kept open for as long as VRMachine runs. Every event goes
+  // to the history; what the history keeps goes to the plugins. When the master cannot be reached the
+  // listener tries again, so a stopped VM only leaves a gap.
+  const watchRetryMs = options.watchRetryMs === undefined ? 15000 : options.watchRetryMs;
+
+  function watchAgain(text) {
+    if (watcher.session) watcher.session.conn.end();
+    watcher.session = null;
+    if (!watcher.wanted) return;
+    watcher.state = 'waiting';
+    watcher.text = text;
+    clearTimeout(watcher.timer);
+    watcher.timer = setTimeout(watchEvents, watchRetryMs);
+    if (watcher.timer.unref) watcher.timer.unref();
+  }
+
+  function onBusEvent(event) {
+    watcher.seen += 1;
+    const kept = history.record(event);
+    if (!kept) return;
+    watcher.recorded += 1;
+    plugins.dispatch(kept).catch(() => {});
+  }
+
+  async function watchEvents() {
+    if (!watcher.wanted || watcher.session) return;
+    let session;
+    try {
+      session = await ssh.stream(await targetFor(config.masterVm), events.COMMAND);
+    } catch (err) {
+      watchAgain('Not recording: the master cannot be reached (' + String(err.message).slice(0, 200) + '). Trying again.');
+      return;
+    }
+    if (!watcher.wanted) {
+      session.conn.end();
+      return;
+    }
+    watcher.session = session;
+    watcher.state = 'recording';
+    watcher.text = 'Recording what happens on the master\'s event bus.';
+    history.started();
+    session.stream.on('data', events.lineReader(onBusEvent));
+    const lost = (text) => { if (watcher.session === session) watchAgain(text); };
+    session.stream.on('close', () => lost('Not recording: the event stream ended. Trying again.'));
+    session.conn.on('error', (err) => lost('Not recording: the connection to the master was lost (' + String(err.message).slice(0, 200) + '). Trying again.'));
+  }
+
+  function watch() {
+    watcher.wanted = true;
+    return watchEvents();
+  }
+
+  function unwatch() {
+    watcher.wanted = false;
+    clearTimeout(watcher.timer);
+    if (watcher.session) watcher.session.conn.end();
+    watcher.session = null;
+    watcher.state = 'off';
+    watcher.text = 'The history is not being recorded.';
+  }
+
   async function terminal(ws, query) {
     const clamp = (value, low, high, fallback) => {
       const number = parseInt(value, 10);
@@ -878,11 +963,12 @@ function createApp(options) {
   }
 
   function close() {
+    unwatch();
     for (const client of wss.clients) client.terminate();
     return new Promise((resolve) => server.close(() => resolve()));
   }
 
-  return { server, token, listen, close };
+  return { server, token, listen, close, watch, history, plugins };
 }
 
 function openBrowser(url) {
@@ -913,6 +999,7 @@ async function main() {
     console.log('  Keep this window open. Press Ctrl+C to stop.');
     console.log('');
     if (process.argv.includes('--open')) openBrowser(url);
+    app.watch();      // start recording the history; it retries by itself while the lab is down
   } catch (err) {
     if (err.code === 'EADDRINUSE') {
       console.error(`VRMachine cannot start: port ${config.uiPort} is already in use.`);

@@ -2,3 +2,5 @@
 # Format: <rule>  <file>  # why it is harmless
 
 reverse-shell  vrmachine/test/test_anomaly_beacon.py  # sample text that the anomaly_watch beacon must recognise as a remote shell. The unit test writes it to a temporary folder, the beacon only reads it, nothing runs it, and the address in it is a documentation address (203.0.113.x) that does not exist.
+
+password-value  vrmachine/test/reports.test.js  # a made-up password ("app-password-for-tests") that the unit test gives to its own stand-in mail server, which runs inside the test. No real account uses it.

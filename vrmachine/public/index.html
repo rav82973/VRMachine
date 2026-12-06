@@ -90,6 +90,8 @@
         <button class="tab" type="button" role="tab" data-tab="git">Git</button>
         <button class="tab" type="button" role="tab" data-tab="cloudinit">Cloud-init</button>
         <button class="tab" type="button" role="tab" data-tab="assistant">Assistant</button>
+        <button class="tab" type="button" role="tab" data-tab="reports">Reports</button>
+        <button class="tab" type="button" role="tab" data-tab="plugins">Plugins</button>
       </div>
 
       <div id="tab-commands" class="tab-panel">
@@ -212,6 +214,12 @@
         <pre id="ci-log" class="output output-file" tabindex="0"></pre>
       </div>
 
+      <div id="tab-reports" class="tab-panel" hidden>
+        <div id="reports-body"></div>
+      </div>
+      <div id="tab-plugins" class="tab-panel" hidden>
+        <div id="plugins-body"></div>
+      </div>
       <div id="tab-assistant" class="tab-panel" hidden>
         <div class="assistant-head">
           <span id="ai-status" class="pill pill-muted">Looking for Lemonade...</span>
@@ -247,5 +255,6 @@
   <script src="/vendor/addon-fit.js"></script>
   <script src="/app.js"></script>
   <script src="/builder.js"></script>
+  <script src="/reports.js"></script>
 </body>
 </html>
