@@ -169,9 +169,9 @@ beacon_service:
 ```
 
 With "states folder" ticked, "Git-Save" stores the file as
-`states/beacons/service.sls` in the kit's folder on the PC. Git was not yet
-installed on that PC, so the page said so and nothing was committed;
-`1-Install-Prerequisites.cmd` installs it.
+`states/beacons/service.sls` in the kit's folder on the PC. In this recording
+VRMachine could not reach Git, so the file was saved but not committed. When
+VRMachine finds Git, the same button also commits the file and pushes it.
 ([MP4](docs/images/vrmachine-state-builder-demo.mp4))
 
 ## What VRMachine is for
