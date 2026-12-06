@@ -17,7 +17,7 @@ passes between the machines, and set up monitoring that acts by itself.
 
 ## See it in action
 
-Seven short recordings, made on a test lab. The names and addresses in them are
+Eight short recordings, made on a test lab. The names and addresses in them are
 examples. The waiting has been cut out, so Salt looks faster here than it is.
 Each recording is also in the repository as an MP4 file.
 
@@ -54,7 +54,30 @@ mistakes found. "web" holds 3 states. Nothing was changed on the minion."
 YAML as it is written.
 ([MP4](docs/images/vrmachine-apps.mp4))
 
-### 4. Hardening Ubuntu with ten ready-made rules
+### 4. Building a state yourself: install unzip
+
+![Recording: pkg is picked from the list of state modules, pkg.installed from its functions, unzip is typed as the package name, and the state appears in the editor](docs/images/vrmachine-build-state.gif)
+
+A state can also be built from scratch. In step 2 of the State Builder, for a
+new formula called `tools`, a click into "State module" opens the list of
+every state module the minion offers. Typing `pk` narrows it to five, and
+`pkg` is picked. The function list shows what `pkg` can do, and
+`pkg.installed` is picked. In the form that the minion's own documentation
+builds, the package name is set to `unzip` and the state is given the ID
+`unzip_package`. "Add this state to the file" writes it into the editor, and
+"Save to the master" stores it as `/srv/salt/tools/init.sls`:
+
+```yaml
+unzip_package:
+  pkg.installed:
+    - name: unzip
+```
+
+The state library was loaded before the recording started; the first time,
+"Load it from the minion" in step 2 does that.
+([MP4](docs/images/vrmachine-build-state.mp4))
+
+### 5. Hardening Ubuntu with ten ready-made rules
 
 ![Recording: the Harden box is ticked, two rules are unticked, and the rest is added, checked and tried with a dry run](docs/images/vrmachine-harden.gif)
 
@@ -66,7 +89,7 @@ file is saved and checked ("No mistakes found"), and the dry run reports
 not pressed.
 ([MP4](docs/images/vrmachine-harden.mp4))
 
-### 5. Catching suspicious activity
+### 6. Catching suspicious activity
 
 ![Recording: the anomaly_watch beacon is switched on and its findings arrive on the event bus](docs/images/vrmachine-anomaly-watch.gif)
 
@@ -79,7 +102,7 @@ connection to the outside. Those four things were done on the test machine
 outside the picture; the recording shows them being reported.
 ([MP4](docs/images/vrmachine-anomaly-watch.mp4))
 
-### 6. A beacon of your own, and a reaction to it
+### 7. A beacon of your own, and a reaction to it
 
 ![Recording: a custom beacon is created and registered, and a reactor answers its event](docs/images/vrmachine-beacon-reactor.gif)
 
@@ -92,7 +115,7 @@ shows the whole loop: the beacon reports `failed`, the master sends the
 command, and the beacon reports `recovered`.
 ([MP4](docs/images/vrmachine-beacon-reactor.mp4))
 
-### 7. A report of what happened, and a mail when it matters
+### 8. A report of what happened, and a mail when it matters
 
 ![Recording: the e-mail plugin is set up and tested, and the Reports tab shows findings and state runs](docs/images/vrmachine-reports-mail.gif)
 
