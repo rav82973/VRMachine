@@ -11,6 +11,8 @@ to do when something fails.
 [Adding minions](#adding-minions) ·
 [Git for the state files](#git-for-the-state-files) ·
 [The State Builder](#the-state-builder) ·
+[Reports](#reports) ·
+[Plugins](#plugins) ·
 [The assistant](#the-assistant-lemonade-and-a-qwen-model) ·
 [Safety notes](#safety-notes-for-this-lab) ·
 [The same steps by hand](#the-same-steps-by-hand) ·
@@ -98,6 +100,10 @@ user-data it was given (passwords hidden) and the end of its output log.
   latest exchange also flashes on the link between the two machines.
 - **Git**: source control for `/srv/salt` on the master (see below).
 - **Assistant**: plain-language requests through a local Lemonade model (see below).
+- **Reports**: the security and beacon events that arrived and the states that
+  were run, with totals, a filter per minion and a CSV download (see below).
+- **Plugins**: optional add-ons. The e-mail plugin sends a mail when something
+  happens that you asked to hear about (see below).
 
 To write your own state, use the State Builder tab. You can also do it by
 hand: open a Root terminal on the master, create `/srv/salt/<name>.sls` (or
@@ -384,6 +390,69 @@ A draft only lands in the editor. VRMachine warns when a draft uses a function
 the minion does not have. Read it, then Check and Dry run before you apply it:
 a local model can be wrong.
 
+## Reports
+
+The Reports tab lists what happened in the lab. VRMachine keeps one listener
+of its own on the master's event bus (`salt-run state.event`) for as long as
+it runs, and writes what matters to `vrmachine/data/history.jsonl`.
+
+| It keeps | From which event | What is stored |
+|---|---|---|
+| Security findings | a beacon event that carries a `severity` (high, medium or info), as `anomaly_watch` sends | time, minion, beacon, kind of finding, severity, the one-line summary, up to ten reasons, the tag |
+| Other beacon events | every other `salt/beacon/...` event | time, minion, beacon, what it reported, the tag |
+| State runs | the minion's answer to `state.apply`, `state.sls` or `state.highstate` | time, minion, state, dry run or not, how many states ran, changed and failed, the first error |
+| Orchestrations | the answer to `salt-run state.orchestrate` | time, name, dry run or not, succeeded or failed |
+| Minion keys | `salt/auth` with a key that is waiting or was refused | time, the name the machine gave; at most one entry per ten minutes for the same machine |
+
+Ordinary commands (`test.ping`, `cmd.run`, checks) are not kept.
+
+- The tiles count everything in the chosen period; "states applied without a
+  failure" and "runs that failed" do not overlap, and a failed dry run counts
+  as a run that failed.
+- Each list shows the newest 200 entries. "Download as CSV" has everything
+  that matches the period and the minion, up to 2,000 entries.
+- The history holds up to 5,000 entries; when it is full the oldest 1,000 go.
+- "Clear the history" asks once more and then deletes the file.
+- The pill at the top says whether the listener is connected. While the
+  master is stopped it reads "Not recording" and VRMachine tries again every
+  15 seconds. Events from that time are not fetched later.
+
+## Plugins
+
+A plugin is a folder under `vrmachine/plugins/`. VRMachine loads every plugin
+it finds there when it starts, and each one is off until it is switched on in
+the Plugins tab. To remove a plugin for good, delete its folder and restart
+VRMachine. Settings are stored in `vrmachine/data/plugins.json`, which Git
+ignores.
+
+### The e-mail plugin
+
+| Setting | Meaning |
+|---|---|
+| Mail server, port | The SMTP server that takes your mail, for example the one of your mail provider |
+| Encryption | STARTTLS (the usual choice, port 587), TLS from the start (port 465), or none. "None" with a user name and password is only accepted for a mail server on this PC |
+| User name, password | The login of the mail server. Leave both empty if it asks for none |
+| Sender address, Send to | One sender, up to ten receivers |
+| Security findings | high only, medium and high, all, or none |
+| A state or an orchestration that failed | On by default |
+| An unknown machine asking to join | On by default |
+| Every other beacon event, every applied state | Off by default |
+| At most this many mails per hour | 20 by default, at most 200 |
+
+- **Save and send a test** saves what is on the screen and sends one test
+  mail. The line below the buttons says what the mail server answered.
+- The password is never shown again after saving. Leave the field empty to
+  keep the stored one; "Forget the stored password" removes it.
+- The certificate of the mail server is checked. A server with a certificate
+  that cannot be verified gets no mail and no password.
+- When the limit per hour is reached, further events are held back. The next
+  mail that goes out says how many, and the Reports tab has all of them.
+- If a mail cannot be sent, the Plugins tab shows the reason under "Last
+  action". Nothing is queued for later; the event stays in the report.
+- The plugin works with any mail server that speaks SMTP with a user name and
+  password. Providers that only allow sign-in through a browser (OAuth) need
+  an app password, if they offer one.
+
 ## The assistant (Lemonade and a Qwen model)
 
 The Assistant tab talks to Lemonade Server on this PC through its
@@ -420,6 +489,13 @@ Small local models make mistakes: check a proposed command before you run it.
   accepted automatically (by default: the minion VM's name).
 - The assistant can only propose one checked Salt command at a time, and
   commands that change something never run without your click.
+- The e-mail plugin is the one part of VRMachine that sends facts about the
+  lab to another computer: the mail server you name. Its password is stored in
+  `vrmachine/data/plugins.json` as it is, like the lab passwords in the config
+  file. Use an app password for it.
+- The history in `vrmachine/data/history.jsonl` holds what the beacons
+  reported, including user names and addresses from login findings. It stays
+  on this PC.
 - A beacon module of your own is Python that every minion runs as root.
   VRMachine parses it before it is saved, which finds mistakes, but it cannot
   judge what the code does. Nothing is registered until you press "Save and

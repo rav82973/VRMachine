@@ -52,7 +52,7 @@ const EVENT_LINES = [
   'salt/auth\t{"result": true, "act": "accept", "id": "salt-minion", "pub": "-----BEGIN PUBLIC KEY-----", "_stamp": "2026-12-04T12:00:02.000000"}',
 ];
 
-const GIT_STATUS = { gitInstalled: true, connected: true, remote: 'git@github.com:rav/salt-states.git', branch: 'main', publicKey: 'ssh-ed25519 AAAATEST vrmachine@salt-master', changes: [{ code: '??', path: 'new.sls' }], ahead: 0, behind: 1, commits: [{ id: 'abc1234', author: 'Rav', when: '2 hours ago', subject: 'Add web state' }], folder: '/srv/salt' };
+const GIT_STATUS = { gitInstalled: true, connected: true, remote: 'git@github.com:you/salt-states.git', branch: 'main', publicKey: 'ssh-ed25519 AAAATEST vrmachine@salt-master', changes: [{ code: '??', path: 'new.sls' }], ahead: 0, behind: 1, commits: [{ id: 'abc1234', author: 'Sam', when: '2 hours ago', subject: 'Add web state' }], folder: '/srv/salt' };
 
 function respond(command) {
   const json = (value) => ({ stdout: JSON.stringify(value) });
@@ -508,13 +508,13 @@ test('event lines are parsed; noise and non-events are dropped', () => {
 test('git: status, connect, pull and commit run the helper on the master', async () => {
   let res = await api('/api/git/status');
   assert.equal(res.status, 200);
-  assert.equal(res.data.status.remote, 'git@github.com:rav/salt-states.git');
+  assert.equal(res.data.status.remote, 'git@github.com:you/salt-states.git');
   assert.equal(seen.commands[0], "python3 - 'status'");
   assert.match(seen.stdin, /VRMachine helper: Git source control/);
 
-  res = await api('/api/git/connect', { method: 'POST', body: { url: ' git@github.com:rav/salt-states.git ', branch: '', name: "Rav O'Neil", email: 'rav@example.invalid' } });
+  res = await api('/api/git/connect', { method: 'POST', body: { url: ' git@github.com:you/salt-states.git ', branch: '', name: "Sam O'Neil", email: 'sam@example.invalid' } });
   assert.equal(res.status, 200);
-  assert.equal(seen.commands[1], "python3 - 'connect' 'git@github.com:rav/salt-states.git' 'main' 'Rav O'\\''Neil' 'rav@example.invalid'");
+  assert.equal(seen.commands[1], "python3 - 'connect' 'git@github.com:you/salt-states.git' 'main' 'Sam O'\\''Neil' 'sam@example.invalid'");
 
   res = await api('/api/git/pull', { method: 'POST', body: {} });
   assert.equal(res.data.message, 'Already up to date.');
@@ -526,7 +526,7 @@ test('git: status, connect, pull and commit run the helper on the master', async
 
 test('git: a failure from the repository is passed on with the current status', async () => {
   gitFails = true;
-  const res = await api('/api/git/connect', { method: 'POST', body: { url: 'git@github.com:rav/private.git', branch: 'main' } });
+  const res = await api('/api/git/connect', { method: 'POST', body: { url: 'git@github.com:you/private.git', branch: 'main' } });
   assert.equal(res.status, 409);
   assert.match(res.data.error, /Permission denied/);
   assert.equal(res.data.status.connected, false);
