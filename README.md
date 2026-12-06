@@ -196,10 +196,29 @@ written into an editor next to the form. Nothing reaches the master until you
 press "Save to the master", and nothing changes a minion until you press
 "Apply".
 
+The editor colors what you write: state IDs, state functions, argument
+names, text, numbers, comments and Jinja each have their own color, so a
+misplaced colon or a missing quote stands out.
+
 Under the editor are the buttons in the order you would use them. **Check**
 lets the minion read the file without running it, which finds mistakes in the
 YAML. **Dry run** shows what would change. **Apply** runs it. **Clear** empties
 the editor so you can start over, and Undo brings the text back.
+
+Two more buttons keep a file on your own PC. **Download** saves what is in
+the editor as a YAML file in your Downloads folder. **Git-Save** puts it into
+the `states` folder of this repository: tick "states folder" next to the
+button, press Git-Save, and the state for a formula called `web` is written
+to `states/web/init.sls`. If you run VRMachine from a Git clone of the
+repository, the file is committed there as well, one commit per file. Nothing
+is pushed for you; you push when you are ready.
+
+```text
+states/web/init.sls            the state "web"
+states/beacons/disk.sls        a beacon state
+states/orch/deploy.sls         an orchestration
+states/_reactor/restart.sls    a reactor file
+```
 
 The builder also takes care of where files belong on the master. A formula,
 which is one folder per thing you manage, gets its folders for states, source
@@ -243,6 +262,57 @@ nginx_service:
 
 Save it, apply it, and the minion serves the page. The text in the editor is
 yours to change before you save.
+
+### Harden: ten rules that make Ubuntu harder to break into
+
+Next to the Apps list is a checkbox called **Harden**. Tick it and ten
+hardening rules appear, all ticked. Untick the ones you do not want and press
+"Add the ticked rules to the file". They land in the editor as ordinary
+states, so you read them, try them with a dry run and apply them like
+anything else.
+
+1. Install security updates automatically.
+2. SSH: no direct login as root.
+3. SSH: fewer password tries, no empty passwords, idle sessions end.
+4. Network: ignore redirects and forged addresses.
+5. Kernel: hide its memory layout and its log from ordinary users.
+6. Passwords: at least 12 characters, not a dictionary word.
+7. Remove old network tools that send passwords unencrypted.
+8. Lock down the files that hold accounts and passwords.
+9. Block kernel modules that servers do not need.
+10. No core dumps.
+
+A rule is short. This is the second one, together with the check that
+protects you from a typing mistake in the SSH settings: the server only reads
+the new settings after `sshd -t` has accepted them.
+
+```yaml
+harden_ssh_root:
+  file.managed:
+    - name: /etc/ssh/sshd_config.d/00-harden-root.conf
+    - mode: '0600'
+    - contents: |
+        PermitRootLogin no
+
+harden_ssh_check:
+  cmd.run:
+    - name: sshd -t
+    - onchanges:
+      - file: harden_ssh_root
+
+harden_ssh_reload:
+  cmd.run:
+    - name: systemctl try-reload-or-restart ssh
+    - onchanges:
+      - cmd: harden_ssh_check
+```
+
+The rules were chosen so that they do not lock VRMachine out of the lab:
+none of them touches the firewall or switches password logins off. If your
+lab logs in as root, the rule against root logins is not ticked and says why.
+They follow what the common Ubuntu hardening guides ask for first. They are a
+starting point, not a certified baseline, and a dry run before applying is
+worth the click.
 
 ### The event bus
 
@@ -396,6 +466,75 @@ a reactor can answer its events. One caution: a beacon module runs as root on
 every minion, and the check finds mistakes, not bad intentions. Read what you
 register.
 
+### Reports: what happened in the lab
+
+The event bus shows what is happening now. The **Reports** tab shows what has
+happened: every security finding and beacon event, and every state that was
+run, with the time, the minion and the outcome. VRMachine keeps its own
+listener on the master's event bus for this, so the history also grows while
+no page is open, and a state you apply from a terminal is listed just like one
+applied from the page.
+
+At the top are the totals for the period you pick: security findings by
+severity, other beacon events, states applied, runs that failed, dry runs and
+orchestrations. Below are two lists. "Security and beacon events" holds what
+the beacons reported, with the reasons a finding gave and its event tag.
+"States that were run" tells dry runs, applied states and failures apart and
+says how many states changed something; for a failure it shows what Salt said.
+You can narrow both lists to one minion and download them as a CSV file.
+
+On the master the same history starts with ordinary commands:
+
+```bash
+salt 'salt-minion' state.apply web test=True    # listed as a dry run
+salt 'salt-minion' state.apply web              # listed as applied, or as failed
+salt-run state.orchestrate orch.deploy          # listed as an orchestration
+```
+
+The history is kept on your PC only, up to 5,000 entries, and "Clear the
+history" removes it. It is recorded while VRMachine runs and the master is
+up; what happens in between is not seen.
+
+### Plugins: mail when something happens
+
+A plugin is an optional add-on that is told about everything that goes into
+the report. VRMachine comes with one, for **e-mail**. It is switched off until
+you switch it on in the **Plugins** tab, and it is a folder of its own that
+you can delete.
+
+You name your mail server, a sender address and up to ten addresses to send
+to, and you choose what is worth a mail: security findings from a severity
+upwards, a state or an orchestration that failed, an unknown machine asking
+to join the master, and, if you want them, every other beacon event or every
+state that was applied. Dry runs are never mailed. A mail is short: what
+happened, when, on which minion, the event tag, and for a finding the reasons
+it stands out.
+
+```text
+Subject: [VRMachine] high: root logged in from 203.0.113.50: root logged in directly
+
+When:    2026-12-05T10:00:00.123Z (UTC)
+Where:   salt-minion
+What:    security finding
+Event:   salt/beacon/salt-minion/anomaly_watch/login
+
+Why it stands out:
+  - root logged in directly
+  - the login came from outside the local network
+```
+
+Three things keep it safe to leave on. A limit on mails per hour stops a
+noisy beacon from flooding your inbox; what is held back is counted in the
+next mail and is always in the report. The password is only sent over an
+encrypted connection, and if the mail server does not offer one, nothing is
+sent. And "Save and send a test" tells you at once whether the server, the
+login and the addresses are right.
+
+Two things to know. The mails leave your PC for the mail server you name, so
+they are the one place where facts about the lab go outside. And the password
+is stored on your PC in VRMachine's data folder in readable form, so use an
+app password made for this purpose, not the password of your mailbox.
+
 ### More minions and orchestration
 
 One minion is enough to learn states. To practice targeting and ordering you
@@ -475,7 +614,8 @@ Whichever of the two it is, a server shows the same signs: a login that does
 not fit, a script that appears in a temp folder, a shell that opens a
 connection to the outside, a setting that changed with no request behind it.
 In this lab the first three arrive as `anomaly_watch` events at the beacon's
-next check. A reactor can answer them by itself, which matters when the attack
+next check. They are kept in the report, and the e-mail plugin can tell you
+about them. A reactor can answer them by itself, which matters when the attack
 is faster than the person on call; what the answer is, you decide and write.
 The fourth is what states are for: a dry run shows what has drifted, and
 applying the state puts the machine back the way the file describes it.
@@ -561,7 +701,7 @@ run downloads the Ubuntu image and takes roughly 10 to 15 minutes.
 http://127.0.0.1:8650 in your browser. Keep its window open while you use the
 page. The page answers on your own PC only.
 
-Three things to try first: press "Send test.ping" and watch the event bus;
+The Reports tab starts recording by itself. Three things to try first: press "Send test.ping" and watch the event bus;
 open the States tab, pick `labtest`, and press "Dry run" and then "Apply"; and
 open the State Builder, pick nginx from the Apps list, save it and apply it.
 
