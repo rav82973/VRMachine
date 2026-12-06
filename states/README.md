@@ -5,8 +5,7 @@ of this repository.
 
 In the State Builder, tick "states folder" next to the editor and press
 **Git-Save**. The file in the editor is written to this folder, and if you run
-VRMachine from a Git clone of the repository it is committed as well. Nothing
-is pushed for you.
+VRMachine from a Git clone of the repository it is committed and pushed.
 
 | On the master | Here |
 |---|---|

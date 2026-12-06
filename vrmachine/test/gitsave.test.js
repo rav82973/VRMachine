@@ -62,7 +62,7 @@ test('inside a Git clone the file is committed, once per change, and only that f
 
   let saved = await localStates.save({ statesDir, masterPath: '/srv/salt/web/init.sls', content: 'a:\n  test.nop: []\n' });
   assert.equal(saved.git.state, 'committed');
-  assert.match(saved.git.text, /^Committed as [0-9a-f]{7,}: "Save states\/web\/init\.sls from the State Builder"\. It is not pushed/);
+  assert.match(saved.git.text, /^Committed as [0-9a-f]{7,}: "Save states\/web\/init\.sls from the State Builder"\. This clone has no remote called "origin", so nothing was pushed\.$/);
   assert.equal(git(repo, 'log', '--format=%s', '-1'), 'Save states/web/init.sls from the State Builder');
   assert.equal(git(repo, 'show', '--name-only', '--format=', 'HEAD'), 'states/web/init.sls');
   assert.match(git(repo, 'status', '--porcelain'), /^\?\? unrelated\.txt$/, 'other work in the clone is left alone');
@@ -107,4 +107,60 @@ test('the Git-Save route writes into the states folder it was given and nowhere 
   assert.equal((await call({ path: '/srv/salt/web/init.sls', content: 'a: 1' }, 'wrong')).status, 401);
   assert.deepEqual(fs.readdirSync(statesDir), ['secure']);
   assert.deepEqual(used, [], 'nothing is run on the master');
+});
+
+test('a clone with a repository behind it gets the commit pushed, also when the repository moved on', { skip: !hasGit && 'git is not installed' }, async () => {
+  const base = fs.mkdtempSync(path.join(work, 'remote-'));
+  const origin = path.join(base, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  const clone = (name) => {
+    const folder = path.join(base, name);
+    execFileSync('git', ['clone', '-q', origin, folder], { stdio: 'ignore' });
+    git(folder, 'config', 'user.name', 'Test');
+    git(folder, 'config', 'user.email', 'test@example.invalid');
+    return folder;
+  };
+  const seed = clone('seed');
+  git(seed, 'checkout', '-q', '-b', 'main');
+  fs.mkdirSync(path.join(seed, 'states'));
+  fs.writeFileSync(path.join(seed, 'states', 'README.md'), 'states\n');
+  git(seed, 'add', '.');
+  git(seed, 'commit', '-q', '-m', 'start');
+  git(seed, 'push', '-q', 'origin', 'main');
+  const pc = clone('pc');
+  const statesDir = path.join(pc, 'states');
+  const remoteLog = () => git(origin, 'log', '--format=%s', 'main').split('\n');
+
+  let saved = await localStates.save({ statesDir, masterPath: '/srv/salt/web/init.sls', content: 'a:\n  test.nop: []\n' });
+  assert.equal(saved.git.state, 'pushed');
+  assert.match(saved.git.text, /^Committed as [0-9a-f]{7,}: "Save states\/web\/init\.sls from the State Builder"\. Pushed to the branch "main" of the repository\.$/);
+  assert.deepEqual(remoteLog(), ['Save states/web/init.sls from the State Builder', 'start']);
+  assert.equal(git(origin, 'show', 'main:states/web/init.sls'), 'a:\n  test.nop: []');
+
+  // somebody else pushed in the meantime (a merged pull request, say): ours goes on top
+  fs.writeFileSync(path.join(seed, 'other.txt'), 'x\n');
+  git(seed, 'pull', '-q', 'origin', 'main');
+  git(seed, 'add', '.');
+  git(seed, 'commit', '-q', '-m', 'someone else');
+  git(seed, 'push', '-q', 'origin', 'main');
+  fs.writeFileSync(path.join(pc, 'notes.txt'), 'my own unfinished work\n');
+  saved = await localStates.save({ statesDir, masterPath: '/srv/salt/beacons/disk.sls', content: 'b:\n  test.nop: []\n' });
+  assert.equal(saved.git.state, 'pushed', saved.git.text);
+  assert.deepEqual(remoteLog(), ['Save states/beacons/disk.sls from the State Builder', 'someone else', 'Save states/web/init.sls from the State Builder', 'start']);
+  assert.equal(fs.readFileSync(path.join(pc, 'notes.txt'), 'utf8'), 'my own unfinished work\n');
+  assert.equal(git(pc, 'rev-parse', '--short', 'HEAD'), saved.git.commit);
+
+  // the repository cannot be reached: the commit stays on the PC and goes out with the next Git-Save
+  git(pc, 'remote', 'set-url', 'origin', path.join(base, 'gone.git'));
+  saved = await localStates.save({ statesDir, masterPath: '/srv/salt/web/init.sls', content: 'a:\n  test.nop: []\nc:\n  test.nop: []\n' });
+  assert.equal(saved.git.state, 'committed');
+  assert.match(saved.git.text, /committed on this PC but could not be pushed/);
+  git(pc, 'remote', 'set-url', 'origin', origin);
+  saved = await localStates.save({ statesDir, masterPath: '/srv/salt/web/init.sls', content: 'a:\n  test.nop: []\nc:\n  test.nop: []\n' });
+  assert.equal(saved.git.state, 'pushed');
+  assert.match(saved.git.text, /An earlier commit was still waiting: Pushed to the branch "main"/);
+  assert.equal(remoteLog().length, 5);
+  // push: false keeps it local
+  saved = await localStates.save({ statesDir, masterPath: '/srv/salt/x/init.sls', content: 'x: 1\n', push: false });
+  assert.deepEqual([saved.git.state, remoteLog().length], ['committed', 5]);
 });
