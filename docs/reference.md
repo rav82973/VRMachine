@@ -266,6 +266,31 @@ and **Apply**. The list works before the state library is loaded.
 - **Undo** behind the note takes the app out again; **Clear** empties the
   editor.
 
+### Download and Git-Save
+
+- **Download** saves the text of the editor, saved on the master or not, as a
+  file in your browser's download folder. A state is named after its formula
+  and gets the ending `.yaml` (`web.yaml`, `beacons-disk.yaml`); Salt itself
+  expects `.sls`, so rename it if you copy it to a master by hand. Other
+  files, such as a beacon module, keep their own name.
+- **Git-Save** works when the "states folder" box next to it is ticked. It
+  writes the text of the editor into the `states` folder of the kit on this
+  PC, under the same folders as on the master: `/srv/salt/web/init.sls`
+  becomes `states/web/init.sls`, files from `/srv/pillar` go to
+  `states/_pillar` and files from `/srv/reactor` to `states/_reactor`.
+- If the kit is a Git clone of the repository, Git-Save then commits that one
+  file with the message "Save states/... from the State Builder". Other
+  changes in the clone are left alone. If the file is the same as in the last
+  commit, nothing is committed.
+- Git-Save never pushes. Use your Git tool or `git push` for that.
+- If the kit came from the zip file, it is not a Git clone: the file is still
+  written to the `states` folder, and the note under the editor says that
+  nothing was committed.
+- Read a state before you commit it. A state can hold passwords or keys, and
+  those do not belong in a repository.
+- This is separate from the Git tab, which keeps `/srv/salt` on the master in
+  a repository of its own.
+
 ### Harden: hardening rules for Ubuntu
 
 Tick **Harden** in step 2 and ten rules are listed, all ticked. Untick what

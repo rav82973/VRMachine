@@ -205,6 +205,21 @@ lets the minion read the file without running it, which finds mistakes in the
 YAML. **Dry run** shows what would change. **Apply** runs it. **Clear** empties
 the editor so you can start over, and Undo brings the text back.
 
+Two more buttons keep a file on your own PC. **Download** saves what is in
+the editor as a YAML file in your Downloads folder. **Git-Save** puts it into
+the `states` folder of this repository: tick "states folder" next to the
+button, press Git-Save, and the state for a formula called `web` is written
+to `states/web/init.sls`. If you run VRMachine from a Git clone of the
+repository, the file is committed there as well, one commit per file. Nothing
+is pushed for you; you push when you are ready.
+
+```text
+states/web/init.sls            the state "web"
+states/beacons/disk.sls        a beacon state
+states/orch/deploy.sls         an orchestration
+states/_reactor/restart.sls    a reactor file
+```
+
 The builder also takes care of where files belong on the master. A formula,
 which is one folder per thing you manage, gets its folders for states, source
 files and templates when you create it, and every source file is listed with
