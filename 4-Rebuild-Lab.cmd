@@ -6,8 +6,9 @@ rem Everything inside the VMs is lost. Output is also saved to setup-log.txt.
 
 cd /d "%~dp0"
 echo This deletes the lab VMs named in vrmachine.config.json (salt-master and
-echo salt-minion by default) and the old one-VM "saltlab", if they exist,
-echo with everything inside them. Then it builds the lab again.
+echo salt-minion by default), every minion you added in VRMachine, and the old
+echo one-VM "saltlab", if they exist, with everything inside them.
+echo Then it builds the lab again with one master and one minion.
 echo Other Multipass VMs are not touched.
 echo.
 choice /C YN /N /M "Delete and rebuild the lab VMs? [Y/N] "

@@ -1,13 +1,13 @@
 {
   "name": "vrmachine",
-  "version": "1.0.0",
+  "version": "1.5.0-beta",
   "description": "VRMachine - a small local console for a two-VM Salt lab (Multipass on Windows).",
   "private": true,
   "license": "MIT",
   "main": "server.js",
   "scripts": {
     "start": "node server.js --open",
-    "test": "node --test test/server.test.js test/lab-setup.test.js test/builder.test.js"
+    "test": "node --test test/server.test.js test/lab-setup.test.js test/builder.test.js test/minions.test.js test/beacons.test.js test/apps.test.js"
   },
   "engines": {
     "node": ">=18"

@@ -13,7 +13,7 @@
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
       <h1>VRMachine</h1>
-      <span class="brand-sub">Salt lab console</span>
+      <span class="brand-sub">Salt lab console &middot; 1.5-Beta</span>
     </div>
     <div class="topbar-right">
       <span id="health" class="pill pill-muted">Checking the lab...</span>
@@ -29,6 +29,31 @@
       <div id="link" class="link"></div>
       <article id="vm-minion" class="vm"></article>
     </section>
+
+    <section class="more" aria-label="More minions">
+      <div class="more-head">
+        <span class="more-title">More minions</span>
+        <button id="minion-add-open" class="btn btn-small" type="button">Add a minion</button>
+        <span id="minion-none" class="hint">The lab has one minion. Add more to try targeting and orchestration.</span>
+      </div>
+      <form id="minion-add" class="minion-add" hidden>
+        <label>Name
+          <input id="minion-name" type="text" spellcheck="false" autocomplete="off" placeholder="for example: web2" maxlength="40">
+        </label>
+        <label>Ubuntu version
+          <select id="minion-release">
+            <option value="24.04">Ubuntu 24.04 LTS</option>
+            <option value="22.04">Ubuntu 22.04 LTS</option>
+          </select>
+        </label>
+        <button id="minion-create" class="btn btn-primary" type="submit">Create and connect</button>
+        <span class="hint">Creates a VM, installs salt-minion and lets the master accept its key. Allow 5 to 10 minutes; longer the first time an Ubuntu version is used.</span>
+      </form>
+      <p id="minion-form-error" class="minion-error" hidden></p>
+      <div id="minion-job" class="minion-job" hidden></div>
+      <div id="minion-cards" class="minion-cards"></div>
+    </section>
+    <datalist id="minion-names"></datalist>
 
     <details id="checks" class="checks">
       <summary>Network checks</summary>
@@ -70,7 +95,7 @@
       <div id="tab-commands" class="tab-panel">
         <form id="run-form" class="run-form" autocomplete="off">
           <label>Target
-            <input id="run-target" type="text" value="*" spellcheck="false">
+            <input id="run-target" type="text" value="*" spellcheck="false" list="minion-names">
           </label>
           <label>Function
             <input id="run-fun" type="text" value="test.ping" spellcheck="false" list="fun-list">
@@ -106,7 +131,7 @@
           <div class="state-main">
             <div class="state-actions">
               <label>Apply to
-                <input id="state-target" type="text" spellcheck="false">
+                <input id="state-target" type="text" spellcheck="false" list="minion-names">
               </label>
               <button id="state-test" class="btn" type="button" disabled>Dry run</button>
               <button id="state-apply" class="btn btn-primary" type="button" disabled>Apply state</button>
@@ -135,6 +160,7 @@
           <button class="sb-step" type="button" data-step="map"><b>3</b> map.jinja</button>
           <button class="sb-step" type="button" data-step="beacon"><b>4</b> Beacons</button>
           <button class="sb-step" type="button" data-step="reactor"><b>5</b> Reactor</button>
+          <button class="sb-step" type="button" data-step="orch"><b>6</b> Orchestration</button>
           <button class="sb-step" type="button" data-step="qwen">Ask Qwen</button>
         </div>
         <div class="sb-body">
@@ -150,6 +176,12 @@
               <button id="sb-check" class="btn" type="button" disabled title="The minion reads the state file without running it. Finds YAML and Jinja mistakes.">Check</button>
               <button id="sb-dry" class="btn" type="button" disabled title="Shows what the state would change. Changes nothing.">Dry run</button>
               <button id="sb-apply" class="btn" type="button" disabled>Apply</button>
+              <button id="sb-register" class="btn btn-primary" type="button" hidden title="Checks the module, saves it in /srv/salt/_beacons on the master and hands it to every minion (saltutil.sync_beacons)">Save and register on the minions</button>
+              <label id="sb-target-label" class="inline">on
+                <select id="sb-target" title="Which minion the dry run and the apply go to"></select>
+              </label>
+              <span class="bus-spacer"></span>
+              <button id="sb-clear" class="btn" type="button" disabled title="Empties the editor so you can start over. The file on the master stays as it is until you save.">Clear</button>
             </div>
             <div id="sb-note" class="meta"></div>
             <div id="sb-result"></div>

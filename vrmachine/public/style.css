@@ -159,6 +159,24 @@ code, pre, input, .mono { font-family: var(--mono); }
 .check-list .is-bad .mark { color: var(--bad); }
 .check-list small { color: var(--muted); display: block; word-break: break-word; }
 
+/* ---- more minions ----------------------------------------------------------- */
+.more { margin: 14px 0 4px; }
+.more-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.more-title { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.minion-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 10px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.minion-add label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.minion-add .hint { flex: 1 1 260px; }
+.minion-error { color: var(--bad); font-size: 13px; margin: 8px 0 0; }
+.minion-job { margin-top: 10px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.minion-job-title { font-weight: 600; margin-bottom: 8px; }
+.minion-job-title.is-ok { color: var(--ok); }
+.minion-job-title.is-bad { color: var(--bad); }
+.minion-steps { grid-template-columns: 1fr; margin: 0 0 8px; }
+.minion-job details { color: var(--muted); font-size: 13px; margin: 6px 0; }
+.minion-log { max-height: 220px; min-height: 0; margin-top: 6px; }
+.minion-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 10px; }
+.minion-cards:empty { display: none; }
+
 /* ---- workbench -------------------------------------------------------------- */
 .workbench, .terminals, .bus {
   background: var(--panel);
@@ -389,7 +407,8 @@ textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px
 .sb-doc { margin: 10px 0 12px; color: var(--muted); font-size: 13px; }
 .sb-doc summary { cursor: pointer; margin-bottom: 6px; }
 .sb-doc .output { max-height: 190px; min-height: 0; }
-.sb-pane select { max-width: 100%; }
+.sb-pane select { max-width: 100%; min-width: 0; }
+.sb-pane .git-row > label { min-width: 0; max-width: 100%; }
 .sb-pane .git-row select { min-height: 32px; }
 .sb-map { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
 .sb-map-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
@@ -397,3 +416,17 @@ textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px
 .sb-list { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
 .sb-answer { margin-top: 10px; }
 .sb-say { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; font-size: 13.5px; white-space: pre-wrap; margin-bottom: 8px; }
+.sb-actions { align-items: center; }
+.sb-actions .inline { margin: 0; }
+.sb-o-step { margin-bottom: 8px; }
+.sb-o-step .git-row { margin-bottom: 6px; }
+.sb-o-detail > label { margin-bottom: 0; }
+.sb-notes { max-height: 420px; white-space: pre-wrap; }
+
+/* An element switched off with the hidden attribute stays hidden, whatever its layout rule says. */
+[hidden] { display: none !important; }
+
+/* State Builder, step 2: the "Apps" list of ready-made states */
+.sb-apps { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; align-items: center; }
+.sb-apps label { flex: 0 1 260px; }
+.sb-apps .hint { flex: 1 1 240px; }
