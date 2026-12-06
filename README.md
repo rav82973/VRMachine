@@ -210,8 +210,9 @@ the editor as a YAML file in your Downloads folder. **Git-Save** puts it into
 the `states` folder of this repository: tick "states folder" next to the
 button, press Git-Save, and the state for a formula called `web` is written
 to `states/web/init.sls`. If you run VRMachine from a Git clone of the
-repository, the file is committed there as well, one commit per file. Nothing
-is pushed for you; you push when you are ready.
+repository, the file is committed and pushed, one commit per file, so it
+shows up in the repository on GitHub. Git signs in the way it always does on
+your PC; the first push may open a GitHub sign-in window.
 
 ```text
 states/web/init.sls            the state "web"
@@ -665,8 +666,9 @@ switched on in the PC's firmware. The two virtual machines need about 4 GB of
 free memory and up to 25 GB of disk. The assistant is optional; it needs
 Lemonade Server with a Qwen model.
 
-**1. Get the files.** Download this repository as a zip file (the green "Code"
-button on GitHub, then "Download ZIP") and extract it, or clone it with Git.
+**1. Get the files.** Clone this repository with Git, or download it as a zip
+file (the green "Code" button on GitHub, then "Download ZIP") and extract it.
+Only a clone lets Git-Save send your state files back to the repository.
 
 **2. Set the two lab passwords.** Copy the example settings file and put your
 own passwords in place of the two `CHANGE-ME` values. In PowerShell, in the
@@ -690,7 +692,7 @@ for a first run. Git ignores this file, so your passwords are never committed.
 
 **3. Double-click `1-Install-Prerequisites.cmd`** and approve the Windows
 admin prompt. It turns on Hyper-V and installs Multipass, which creates the
-virtual machines, and Node, the runtime that serves the page. Restart Windows if it
+virtual machines, Node, the runtime that serves the page, and Git, which Git-Save uses. Restart Windows if it
 tells you to. You do this once.
 
 **4. Double-click `2-Build-Lab.cmd`.** It creates both virtual machines,
