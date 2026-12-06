@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Installs what the Salt lab needs on Windows: Hyper-V, Multipass and Node.js.
+    Installs what the Salt lab needs on Windows: Hyper-V, Multipass, Node.js and Git.
 
 .DESCRIPTION
     Needs an Administrator window. The easy way is to double-click
@@ -62,6 +62,7 @@ try {
 
     Install-Tool -Title 'Multipass (creates the Ubuntu VMs)' -Command 'multipass' -WingetId 'Canonical.Multipass' -Fallback 'canonical.com/multipass'
     Install-Tool -Title 'Node.js (runs the VRMachine console)' -Command 'node' -WingetId 'OpenJS.NodeJS.LTS' -Fallback 'nodejs.org'
+    Install-Tool -Title 'Git (lets Git-Save commit and push your state files)' -Command 'git' -WingetId 'Git.Git' -Fallback 'git-scm.com'
 }
 catch {
     Write-Host ''

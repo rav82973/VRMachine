@@ -279,10 +279,18 @@ and **Apply**. The list works before the state library is loaded.
   becomes `states/web/init.sls`, files from `/srv/pillar` go to
   `states/_pillar` and files from `/srv/reactor` to `states/_reactor`.
 - If the kit is a Git clone of the repository, Git-Save then commits that one
-  file with the message "Save states/... from the State Builder". Other
+  file with the message "Save states/... from the State Builder" and pushes
+  the current branch to the repository it was cloned from (`origin`). Other
   changes in the clone are left alone. If the file is the same as in the last
-  commit, nothing is committed.
-- Git-Save never pushes. Use your Git tool or `git push` for that.
+  commit, nothing new is committed.
+- If the repository has commits your clone does not have yet, Git-Save fetches
+  them, puts your commit on top and pushes again.
+- Signing in is Git's business, not VRMachine's. On Windows, Git opens a
+  GitHub sign-in window at the first push and remembers it. If the note under
+  the editor says Git is not signed in, run `git push` once in a terminal in
+  the kit folder. A commit that could not be pushed goes out with the next
+  Git-Save.
+- Git must be installed; `1-Install-Prerequisites.cmd` installs it.
 - If the kit came from the zip file, it is not a Git clone: the file is still
   written to the `states` folder, and the note under the editor says that
   nothing was committed.

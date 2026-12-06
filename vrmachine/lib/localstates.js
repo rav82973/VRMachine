@@ -1,7 +1,8 @@
 'use strict';
 // "Git-Save" in the State Builder: keeps a copy of the file in the editor in the "states" folder of
 // this kit (next to vrmachine/), which is part of the Git repository. When the kit is a Git clone, the
-// copy is also committed there. Nothing is pushed: sending commits to GitHub stays with the user.
+// copy is also committed there and pushed to the repository it was cloned from (origin), so the state
+// ends up on GitHub. Git signs in the way it always does on this PC; VRMachine never sees a password.
 //
 //   /srv/salt/web/init.sls      ->  states/web/init.sls
 //   /srv/pillar/secrets.sls     ->  states/_pillar/secrets.sls
@@ -31,14 +32,45 @@ function place(masterPath) {
 
 function git(folder, args, options) {
   return new Promise((resolve) => {
-    execFile('git', ['-C', folder].concat(args), { timeout: (options && options.timeoutMs) || 20000, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    // GIT_TERMINAL_PROMPT=0: Git must never wait for an answer in a console nobody is looking at.
+    const env = Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0' });
+    execFile('git', ['-C', folder].concat(args), { timeout: (options && options.timeoutMs) || 20000, windowsHide: true, maxBuffer: 1024 * 1024, env }, (error, stdout, stderr) => {
       resolve({ ok: !error, missing: Boolean(error && error.code === 'ENOENT'), code: error ? error.code : 0, out: String(stdout || '').trim(), err: String(stderr || '').trim() });
     });
   });
 }
 
-// save({ statesDir, masterPath, content, commit }) -> { file, relative, saved, changed, git: { state, text } }
-// git.state: 'committed' | 'unchanged' | 'not-a-clone' | 'no-git' | 'failed' | 'skipped'
+// Send what is committed to the repository the clone came from. Returns { pushed, text }.
+async function publish(folder) {
+  const remotes = await git(folder, ['remote']);
+  if (!remotes.out.split(/\s+/).includes('origin')) {
+    return { pushed: false, text: 'This clone has no remote called "origin", so nothing was pushed.' };
+  }
+  const branch = (await git(folder, ['rev-parse', '--abbrev-ref', 'HEAD'])).out;
+  if (!branch || branch === 'HEAD') return { pushed: false, text: 'The clone is not on a branch, so nothing was pushed.' };
+  let push = await git(folder, ['push', 'origin', `HEAD:refs/heads/${branch}`], { timeoutMs: 120000 });
+  if (!push.ok && /rejected|non-fast-forward|fetch first/i.test(push.err)) {
+    // The repository has commits this clone does not have yet: fetch them, put ours on top, try again.
+    const pull = await git(folder, ['pull', '--rebase', '--autostash', 'origin', branch], { timeoutMs: 120000 });
+    if (!pull.ok) {
+      await git(folder, ['rebase', '--abort']);
+      return { pushed: false, text: `The repository has newer commits, and they could not be combined with yours automatically. Run "git pull" in the kit folder, then press Git-Save again. Git said: ${(pull.err || pull.out).slice(0, 200)}` };
+    }
+    push = await git(folder, ['push', 'origin', `HEAD:refs/heads/${branch}`], { timeoutMs: 120000 });
+  }
+  if (push.ok) return { pushed: true, branch, text: `Pushed to the branch "${branch}" of the repository.` };
+  const why = (push.err || push.out).replace(/\s+/g, ' ').slice(0, 300);
+  const signIn = /auth|credential|terminal prompts disabled|could not read Username|403|401|denied/i.test(why);
+  return {
+    pushed: false,
+    text: signIn
+      ? 'It is committed on this PC but not pushed, because Git is not signed in to the repository. Open a terminal in the kit folder, run "git push" once and sign in; after that Git-Save pushes by itself.'
+      : `It is committed on this PC but could not be pushed. Git said: ${why}`,
+  };
+}
+
+// save({ statesDir, masterPath, content, commit, push }) -> { file, relative, saved, changed, git: { state, text } }
+// git.state: 'pushed' | 'committed' (not pushed) | 'unchanged' | 'not-a-clone' | 'no-git' | 'failed' | 'skipped'
 async function save(options) {
   const statesDir = path.resolve(options.statesDir);
   const spot = place(options.masterPath);
@@ -65,11 +97,11 @@ async function save(options) {
 
   const inside = await git(statesDir, ['rev-parse', '--is-inside-work-tree']);
   if (inside.missing) {
-    result.git = { state: 'no-git', text: 'Git is not installed on this PC, so nothing was committed.' };
+    result.git = { state: 'no-git', text: 'Git is not installed on this PC, so nothing was committed. Run 1-Install-Prerequisites.cmd, which installs it, and start VRMachine again.' };
     return result;
   }
   if (!inside.ok || inside.out !== 'true') {
-    result.git = { state: 'not-a-clone', text: 'This folder is not a Git clone of the repository, so nothing was committed. Clone the repository and run VRMachine from the clone to have Git-Save commit for you.' };
+    result.git = { state: 'not-a-clone', text: 'This folder is not a Git clone of the repository, so nothing was committed. Clone the repository and run VRMachine from the clone to have Git-Save commit and push for you.' };
     return result;
   }
   const added = await git(statesDir, ['add', '--', file]);
@@ -80,6 +112,13 @@ async function save(options) {
   const staged = await git(statesDir, ['diff', '--cached', '--quiet', '--', file]);
   if (staged.ok) {      // exit code 0: nothing differs from the last commit
     result.git = { state: 'unchanged', text: 'Git already has this version of the file; nothing new to commit.' };
+    if (options.push === false) return result;
+    // An earlier Git-Save may have committed without getting through to the repository: send it now.
+    const ahead = await git(statesDir, ['rev-list', '--count', '@{upstream}..HEAD']);
+    if (ahead.ok && Number(ahead.out) > 0) {
+      const sent = await publish(statesDir);
+      result.git = { state: sent.pushed ? 'pushed' : 'unchanged', text: `Git already has this version of the file. ${sent.pushed ? 'An earlier commit was still waiting: ' + sent.text : sent.text}` };
+    }
     return result;
   }
   const message = `Save ${result.relative} from the State Builder`;
@@ -92,7 +131,14 @@ async function save(options) {
     return result;
   }
   const head = await git(statesDir, ['rev-parse', '--short', 'HEAD']);
-  result.git = { state: 'committed', text: `Committed as ${head.out || 'a new commit'}: "${message}". It is not pushed; push from your Git tool when you are ready.`, commit: head.out };
+  const done = `Committed as ${head.out || 'a new commit'}: "${message}".`;
+  if (options.push === false) {
+    result.git = { state: 'committed', text: `${done} It is not pushed.`, commit: head.out };
+    return result;
+  }
+  const sent = await publish(statesDir);
+  const after = await git(statesDir, ['rev-parse', '--short', 'HEAD']);
+  result.git = { state: sent.pushed ? 'pushed' : 'committed', text: `${sent.pushed ? done.replace(head.out, after.out || head.out) : done} ${sent.text}`, commit: after.out || head.out };
   return result;
 }
 
