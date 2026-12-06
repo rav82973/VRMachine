@@ -64,7 +64,7 @@ function respond(command) {
     return json({ ok: true, message: command.includes("'pull'") ? 'Already up to date.' : '', status: GIT_STATUS });
   }
   if (command === 'salt --version') return { stdout: 'salt 3008.6 (Test)\n' };
-  if (command.includes("'grains.item'")) return json({ 'salt-minion': { os: 'Ubuntu', osrelease: '24.04', kernelrelease: '6.8.0-49-generic', num_cpus: 2, mem_total: 1963, ipv4: ['127.0.0.1', '172.28.112.7'], saltversion: '3008.6' } });
+  if (command.includes("'grains.item'")) return json({ 'salt-minion': { os: 'Ubuntu', osrelease: '24.04', kernelrelease: '6.8.0-49-generic', num_cpus: 2, mem_total: 1963, ipv4: ['127.0.0.1', '192.168.64.12'], saltversion: '3008.6' } });
   if (command.includes('@@FILE')) return { stdout: '\n@@FILE ./labtest/init.sls\nlabtest_packages:\n  pkg.installed: []\n\n@@FILE ./top.sls\nbase: {}\n\n@@FILE ./webserver/init.sls\nwebserver_package:\n  pkg.installed: []\n' };
   if (command.startsWith('salt-key --out=json')) return json({ minions: ['salt-minion'], minions_pre: ['stray'], minions_rejected: [], minions_denied: [] });
   if (command.startsWith('salt-key -y')) return { stdout: 'ok\n' };
@@ -545,7 +545,7 @@ test('assistant: finds Lemonade, prefers a Qwen model, and learns the lab', asyn
   assert.deepEqual(res.data.lines, [
     'Salt 3008.6 (Test)',
     'Minions: salt-minion',
-    'salt-minion: Ubuntu 24.04, kernel 6.8.0-49-generic, 2 CPUs, 1963 MB RAM, IPs 172.28.112.7, Salt 3008.6',
+    'salt-minion: Ubuntu 24.04, kernel 6.8.0-49-generic, 2 CPUs, 1963 MB RAM, IPs 192.168.64.12, Salt 3008.6',
     'States: labtest, webserver',
   ]);
   const saved = JSON.parse(fs.readFileSync(path.join(work, 'data', 'environment.json'), 'utf8'));
