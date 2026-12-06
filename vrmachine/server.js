@@ -29,6 +29,7 @@ const minions = require('./lib/minions');
 const knowledge = require('./lib/saltknowledge');
 const beaconModule = require('./lib/beaconmodule');
 const appStates = require('./lib/appstates');
+const hardening = require('./lib/hardening');
 const historyLog = require('./lib/history');
 const pluginHost = require('./lib/plugins');
 
@@ -346,6 +347,7 @@ function createApp(options) {
       summary: stateLibrary.summary(library), catalog: stateLibrary.catalog(library),
       minion: config.minionVm, beacons: builder.BEACONS, requisites: builder.REQUISITES,
       apps: appStates.list(),
+      hardening: hardening.list(!config.sshUser),
     };
   }
 
@@ -361,6 +363,7 @@ function createApp(options) {
     const kind = String(body.kind || '');
     if (kind === 'state') return builder.addState(body.current, spec);
     if (kind === 'app') return appStates.add(body.current, spec.app);    // a ready-made set of states for a common app
+    if (kind === 'harden') return hardening.add(body.current, spec.rules);    // the hardening rules that are ticked
     if (kind === 'map') return { content: builder.renderMap(spec), path: `/srv/salt/${builder.checkFormula(spec.formula)}/map.jinja` };
     if (kind === 'reactor') {
       const content = builder.renderReactor(spec);
