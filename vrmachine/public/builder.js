@@ -866,7 +866,7 @@
       const box = $('#sb-text');    // show the new states from their first line
       const line = made.content.slice(0, made.content.lastIndexOf(made.block)).split('\n').length - 1;
       box.scrollTop = Math.max(0, line * (parseFloat(getComputedStyle(box).lineHeight) || 18) - 6);
-      note(`Added ${made.label}: ${made.ids.length} states are in the editor. Press "Save to the master", then Dry run and Apply. ${made.next}`);
+      note(`Added ${made.label}: ${made.ids.length === 1 ? '1 state is' : made.ids.length + ' states are'} in the editor. Press "Save to the master", then Dry run and Apply. ${made.next}`);
       offerUndo(target, before, refreshRequisiteLists);
       refreshRequisiteLists();
     } catch (err) {
@@ -944,7 +944,7 @@
       pick.value = '';    // back to the first line, ready for the next app
     });
     return el('div', { class: 'git-row sb-apps' }, field('Apps', pick),
-      el('span', { class: 'hint' }, 'Pick an app and its states go straight into the file on the right: package, settings and service, written for Ubuntu.'));
+      el('span', { class: 'hint' }, 'Pick an app and its states go straight into the file on the right: packages, settings and services, written for Ubuntu. Servers, a developer machine, Node.js and Docker.'));
   }
 
   // ---- "Use map.jinja" in step 3 -------------------------------------------------------------------------

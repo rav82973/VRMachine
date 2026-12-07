@@ -310,7 +310,7 @@ class ReadyMadeApps(unittest.TestCase):
 
     def test_every_app_is_valid_yaml_with_requisites_that_exist(self):
         listed = self.call("list")
-        self.assertEqual([item["id"] for item in listed], ["nginx", "apache", "mysql", "postgresql", "redis"])
+        self.assertEqual([item["id"] for item in listed], ["nginx", "apache", "mysql", "postgresql", "redis", "devmachine", "nodejs", "docker"])
         for item in listed:
             made = self.call("add", "", item["id"])
             parsed = yaml.safe_load(jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(made["content"]).render(grains={"id": "web1"}))
@@ -320,7 +320,12 @@ class ReadyMadeApps(unittest.TestCase):
                 (function, items), = body.items()
                 self.assertIn(function, ("pkg.installed", "file.managed", "service.running"), state_id)
                 args = arguments(items)
-                self.assertIsInstance(args["name"], str, state_id)
+                if "pkgs" in args:      # a list of packages; the state ID serves as the name
+                    self.assertEqual(function, "pkg.installed", state_id)
+                    self.assertTrue(args["pkgs"] and all(isinstance(name, str) for name in args["pkgs"]), state_id)
+                    self.assertNotIn("name", args, state_id)
+                else:
+                    self.assertIsInstance(args["name"], str, state_id)
                 for kind in ("require", "watch"):
                     for link in args.get(kind, []):
                         (module, target), = link.items()
@@ -347,6 +352,18 @@ class ReadyMadeApps(unittest.TestCase):
         lines = [line for line in settings["contents"].splitlines() if not line.startswith("#")]
         self.assertEqual(lines, ["[mysqld]", "max_connections = 100"])
         self.assertEqual(state("mysql", "mysql_service")["watch"], [{"file": "mysql_settings"}])
+
+    def test_the_developer_machine_reads_as_three_package_lists_and_a_file(self):
+        made = self.call("add", "", "devmachine")
+        parsed = yaml.safe_load(jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(made["content"]).render(grains={"id": "dev1"}))
+        self.assertEqual(list(parsed), ["devmachine_tools", "devmachine_build", "devmachine_python", "devmachine_git_defaults"])
+        python = arguments(parsed["devmachine_python"]["pkg.installed"])["pkgs"]
+        self.assertEqual(python, ["python3", "python3-pip", "python3-venv", "python3-dev", "python-is-python3", "pipx"])
+        self.assertIn("build-essential", arguments(parsed["devmachine_build"]["pkg.installed"])["pkgs"])
+        git = arguments(parsed["devmachine_git_defaults"]["file.managed"])
+        self.assertIs(git["replace"], False)
+        self.assertEqual(git["contents"], "[init]\n    defaultBranch = main\n")
+        self.assertEqual(git["require"], [{"pkg": "devmachine_tools"}])
 
     def test_two_apps_in_one_file_still_parse(self):
         text = self.call("add", self.call("add", "# my states\n", "nginx")["content"], "mysql")["content"]
