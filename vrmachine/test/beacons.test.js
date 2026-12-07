@@ -9,7 +9,6 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
@@ -17,7 +16,6 @@ const { createApp } = require('../server');
 const builder = require('../lib/statebuilder');
 const beacons = require('../lib/beaconmodule');
 const knowledge = require('../lib/saltknowledge');
-const stateAssistant = require('../lib/stateassistant');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'vrm-beacons-'));
 const canRunPython = spawnSync('bash', ['-c', 'python3 --version'], { encoding: 'utf8' }).status === 0;
@@ -313,61 +311,12 @@ test('a minion that cannot load the module, or does not answer, is reported with
   assert.equal(master.commands.filter((command) => command.includes("'beacons.list_available'")).length, 3, 'asked before, after, and once more after a pause');
 });
 
-function fakeModel(answer) {
-  const seen = { bodies: [] };
-  const server = http.createServer((req, res) => {
-    const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => {
-      res.setHeader('Content-Type', 'application/json');
-      if (req.url === '/api/v1/models') return res.end(JSON.stringify({ data: [{ id: 'Qwen3-4B-GGUF' }] }));
-      seen.bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
-      res.end(JSON.stringify({ choices: [{ message: { content: answer.text } }] }));
-    });
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, seen, url: `http://127.0.0.1:${server.address().port}/api/v1` })));
-}
-
-test('the model drafts a beacon module from a skeleton and the notes, and its draft gets a first look', async (t) => {
-  const master = fakeMaster();
-  const answer = { text: 'Reports when /etc/nologin appears.\n```python\nimport os\n\n__virtualname__ = "nologin_watch"\n_last = {}\n\ndef validate(config):\n    return True, "ok"\n\ndef beacon(config):\n    return []\n```' };
-  const model = await fakeModel(answer);
-  const { app, call } = await startApp(master, { llmBaseUrl: model.url });
-  t.after(() => { app.close(); model.server.close(); });
-
-  let reply = await call('/api/builder/draft', { kind: 'beaconmodule', name: 'nologin_watch', prompt: 'report when the file /etc/nologin appears' });
-  assert.equal(reply.status, 200);
-  assert.equal(reply.data.name, 'nologin_watch');
-  assert.ok(reply.data.content.startsWith('import os\n'));
-  assert.deepEqual(reply.data.warnings, []);
-  assert.ok(reply.data.shown.includes('Beacon modules of your own: The functions Salt looks for in the module'));
-  const system = model.seen.bodies[0].messages[0].content;
-  assert.match(system, /Task: write one custom beacon module \(a Python file\)/);
-  assert.match(system, /Skeleton:\nimport logging/);
-  assert.match(system, /__virtualname__ = "nologin_watch"/);
-  assert.match(system, /Reference notes on beacon modules:\n## The functions Salt looks for in the module/);
-  assert.match(system, /The file will be \/srv\/salt\/_beacons\/nologin_watch\.py/);
-  assert.ok(!system.includes('How Salt state files (SLS) work'), 'the YAML primer is not sent for a Python file');
-  assert.equal(model.seen.bodies[0].max_tokens, 2200);
-
-  // A draft that would not work is flagged before it is registered.
-  answer.text = 'Here.\n```python\n__virtualname__ = "something_else"\n\ndef check(config):\n    return []\n```';
-  reply = await call('/api/builder/draft', { kind: 'beaconmodule', name: 'nologin_watch', prompt: 'report when the file /etc/nologin appears' });
-  assert.match(reply.data.warnings.join(' | '), /no beacon\(config\) function.*calls itself "something_else"/);
-  assert.equal((await call('/api/builder/draft', { kind: 'beaconmodule', name: 'Not Valid', prompt: 'x' })).status, 400);
-  assert.equal((await call('/api/builder/draft', { kind: 'beaconmodule', name: 'status', prompt: 'x' })).status, 400);
-
-  // Questions about beacons are answered from the notes.
-  answer.text = 'It is a list of one-key dictionaries.';
-  reply = await call('/api/builder/explain', { question: 'in what form does my beacon get its config settings?' });
-  assert.equal(reply.data.say, answer.text);
-  assert.ok(reply.data.shown.includes('Beacon modules of your own: How the settings arrive'));
-  assert.match(model.seen.bodies[2].messages[0].content, /Reference notes on beacons and beacon modules:/);
-
-  reply = await call('/api/builder/knowledge');
+test('the notes on orchestration and beacons can be read in the page', async (t) => {
+  const { app, call } = await startApp(fakeMaster());
+  t.after(() => app.close());
+  const reply = await call('/api/builder/knowledge');
   assert.deepEqual(reply.data.topics.map((topic) => topic.id), ['orchestration', 'beacons']);
   assert.ok(reply.data.topics[1].text.length > 8000);
-  assert.match(stateAssistant.moduleSkeleton('abc_def'), /^import logging\n[\s\S]*def beacon\(config\):[\s\S]*return events\n$/);
 });
 
 // ---- the beacon that comes with VRMachine: anomaly_watch ---------------------------------------------

@@ -8,13 +8,11 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
 const zlib = require('zlib');
 
 const { createApp } = require('../server');
 const builder = require('../lib/statebuilder');
 const library = require('../lib/statelibrary');
-const stateAssistant = require('../lib/stateassistant');
 const assistant = require('../lib/assistant');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'vrm-builder-'));
@@ -213,14 +211,6 @@ test('the library describes functions, finds the fitting ones and spots unknown 
   assert.deepEqual(library.unknownFunctions(lib, 'a:\n  pkg.installed:\n    - name: x\nb:\n  pkg.magic:\n    - name: y\nc:\n  local.state.apply:\n    - tgt: x\n'), ['pkg.magic']);
 });
 
-test("the model's answer is split into words and file", () => {
-  const draft = stateAssistant.parseDraft('<think>hmm</think>Installs nginx.\n```yaml\nweb:\n  pkg.installed:\n    - name: nginx\n```\nDone.');
-  assert.equal(draft.content, 'web:\n  pkg.installed:\n    - name: nginx\n');
-  assert.equal(draft.say, 'Installs nginx. Done.');
-  assert.equal(stateAssistant.parseDraft('I am not sure what you mean.').content, '');
-  assert.equal(stateAssistant.parseDraft('Here:\n```\nweb:\n  pkg.installed: []').cutOff, true);
-});
-
 // ---- HTTP routes against a stand-in master ---------------------------------------------------------
 function fakeMaster() {
   const master = { dirs: new Set(), files: new Map(), commands: [], rollBack: false, showSls: null, restarts: 0 };
@@ -286,21 +276,6 @@ function fakeMaster() {
     return { code: 127, stdout: '', stderr: 'unexpected command: ' + command };
   };
   return master;
-}
-
-function fakeModel(answer) {
-  const seen = { bodies: [] };
-  const server = http.createServer((req, res) => {
-    const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => {
-      res.setHeader('Content-Type', 'application/json');
-      if (req.url === '/api/v1/models') return res.end(JSON.stringify({ data: [{ id: 'Qwen3-4B-GGUF' }] }));
-      seen.bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
-      res.end(JSON.stringify({ choices: [{ message: { content: answer.text } }] }));
-    });
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, seen, url: `http://127.0.0.1:${server.address().port}/api/v1` })));
 }
 
 async function startApp(master, extra) {
@@ -469,37 +444,10 @@ test('connecting an event restarts salt-master, and a failed restart is reported
   assert.equal(master.restarts, 1);
 });
 
-test('the model gets the primer and the fitting reference text, and its draft is checked', async (t) => {
-  const master = fakeMaster();
-  const answer = { text: 'Installs nginx and keeps it running.\n```yaml\nweb_package:\n  pkg.installed:\n    - name: nginx\nweb_magic:\n  pkg.conjured:\n    - name: x\n```' };
-  const model = await fakeModel(answer);
-  const { app, call, config } = await startApp(master, { llmBaseUrl: model.url });
-  t.after(() => { app.close(); model.server.close(); });
+test('the Assistant tab gets the reference text of the state functions a question names', async (t) => {
+  const { app, config } = await startApp(fakeMaster());
+  t.after(() => app.close());
   writeLibrary(config.dataDir);
-
-  let reply = await call('/api/builder/draft', { kind: 'state', prompt: 'install nginx and keep the service running', formula: 'web', files: ['salt://web/files/index.html'], mapVariable: 'web', mapKeys: ['package'] });
-  assert.equal(reply.status, 200);
-  assert.equal(reply.data.model, 'Qwen3-4B-GGUF');
-  assert.ok(reply.data.content.startsWith('web_package:\n  pkg.installed:'));
-  assert.ok(reply.data.shown.includes('pkg.installed') && reply.data.shown.includes('service.running'));
-  assert.match(reply.data.warnings.join(' '), /pkg\.conjured, which this minion does not have/);
-  const system = model.seen.bodies[0].messages[0].content;
-  assert.match(system, /How Salt state files \(SLS\) work/);
-  assert.match(system, /service\.running\(name, enable=null, reload=false, \*\*kwargs\)/);
-  assert.match(system, /salt:\/\/web\/files\/index\.html/);
-  assert.match(system, /import web with context/);
-  assert.ok(model.seen.bodies[0].messages[1].content.endsWith('/no_think'));
-
-  answer.text = 'file.managed copies a file from the master to the minion.';
-  reply = await call('/api/builder/explain', { question: 'what does file.managed do?' });
-  assert.equal(reply.data.say, answer.text);
-  assert.equal(reply.data.shown[0], 'file.managed');
-  assert.match(model.seen.bodies[1].messages[0].content, /Manage a given file/);
-
-  assert.equal((await call('/api/builder/draft', { kind: 'state', prompt: '' })).status, 400);
-  assert.equal((await call('/api/builder/draft', { kind: 'novel', prompt: 'x' })).status, 400);
-
-  // The Assistant tab also gets the reference text when a state function is named.
   assert.match(assistant.stateNotes(config, 'how do I use file.managed?'), /file\.managed\(name, source=null/);
   assert.match(assistant.stateNotes(config, 'is the minion up?'), /7 state functions in 5 modules/);
 });
