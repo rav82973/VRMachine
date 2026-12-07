@@ -356,10 +356,10 @@ web_service:
 ### Ready-made apps
 
 For a quick result, the **Apps** list in the State Builder puts a complete,
-working state into the editor: nginx, Apache, MySQL, PostgreSQL or Redis. Each
-one installs the package and keeps the service running. The web servers also
-get a start page, and MySQL gets a settings file of its own. This is the nginx
-one:
+working state into the editor: nginx, Apache, MySQL, PostgreSQL, Redis or
+Docker. Each one installs the package and keeps the service running. The web
+servers also get a start page, and MySQL gets a settings file of its own. This
+is the nginx one:
 
 ```yaml
 nginx_package:
@@ -388,6 +388,25 @@ nginx_service:
 
 Save it, apply it, and the minion serves the page. The text in the editor is
 yours to change before you save.
+
+The list also sets up a machine to develop on. **Developer machine** installs
+what a developer expects on Ubuntu, as three lists of packages you can trim
+or extend: Git and everyday command-line tools, the compilers and build
+tools, and Python 3 with pip, venv and pipx. **Node.js** adds the JavaScript
+runtime and npm. These have no service to keep running, and they sit in one
+state file with any of the servers.
+
+```yaml
+devmachine_python:
+  pkg.installed:
+    - pkgs:
+      - python3
+      - python3-pip
+      - python3-venv
+      - python3-dev
+      - python-is-python3
+      - pipx
+```
 
 ### Harden: ten rules that make Ubuntu harder to break into
 

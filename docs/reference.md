@@ -269,11 +269,17 @@ and **Apply**. The list works before the state library is loaded.
 | MySQL | install `mysql-server`, write `/etc/mysql/mysql.conf.d/zz-salt.cnf`, keep the service running and restart it when that file changes | `sudo mysql` on the minion |
 | PostgreSQL | install `postgresql`, keep the service running | `sudo -u postgres psql` on the minion |
 | Redis | install `redis-server`, keep the service running | `redis-cli ping` on the minion |
+| Developer machine | install three lists of packages: Git and command-line tools (`git`, `curl`, `jq`, `ripgrep`, `tmux`, `vim` ...), build tools (`build-essential`, `pkg-config`, `gdb`, `libssl-dev`, `libffi-dev`, `shellcheck`) and Python (`python3`, `python3-pip`, `python3-venv`, `python3-dev`, `python-is-python3`, `pipx`); write `/etc/gitconfig` so new repositories start on `main`, unless that file exists | `git --version`, `gcc --version`, `python --version` on the minion |
+| Node.js | install `nodejs` and `npm` in the versions Ubuntu ships (Node.js 18 on 24.04, 12 on 22.04) | `node --version` on the minion |
+| Docker | install `docker.io` with `docker-compose-v2` and `docker-buildx`, keep the service running. Not for a machine that already has Docker from docker.com (`docker-ce`): the two cannot be installed side by side | `sudo docker run --rm hello-world` on the minion |
 
 - The states are written for Ubuntu (22.04 and 24.04, the lab's minions).
   Package and service names differ on other systems.
 - Every ID starts with the app's name (`nginx_package`, `mysql_service`), so
   several apps fit in one file and your own states can depend on them.
+- A server is a package, perhaps a file, and a service. The developer
+  machine and Node.js are lists of packages with no service; take out the
+  lines you do not want before you save.
 - An app that is already in the file is not added twice. nginx and Apache are
   not put in the same file: both use port 80 and the same start page.
 - **Undo** behind the note takes the app out again; **Clear** empties the
