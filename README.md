@@ -47,7 +47,8 @@ installed, a folder created and a file written.
 
 In the State Builder a new formula called `web` gets its folders. In step 3
 the Apps list opens and shows what it offers: nginx, Apache, MySQL,
-PostgreSQL and Redis. Picking nginx puts three states into the editor. The file is saved
+PostgreSQL and Redis, a developer machine, Node.js and Docker. Picking nginx
+puts three states into the editor. The file is saved
 on the master, and "Check" lets the minion read it without running it: "No
 mistakes found. "web" holds 3 states. Nothing was changed on the minion."
 "Download" then saves the file to the PC as `web.yaml`. The editor colors the
