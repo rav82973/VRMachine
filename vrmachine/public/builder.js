@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   // The State Builder tab. It walks through the pieces of a Salt setup:
-  //   1 folders and source files  2 states  3 map.jinja  4 beacons  5 reactor  + drafts from the local model
+  //   1 folders and source files  2 map.jinja  3 states  4 beacons  5 reactor  + drafts from the local model
   // Everything that is built lands in the editor first; nothing reaches the master until "Save" is pressed.
 
   const { $, el, fill, api, renderStateResult } = window.VRM;
@@ -380,12 +380,13 @@
       if (saved.state && saved.state.startsWith('orch.')) next = `It runs on the master as "${saved.state}". Next: Check, then Dry run.`;
       else if (saved.state) next = `Its state name is "${saved.state}". Next: Check, then Dry run.`;
       else if (saved.path.startsWith('/srv/reactor/')) next = 'Next: connect an event to it in step 5.';
-      else if (saved.path.endsWith('/map.jinja')) next = 'Next: use its values in step 2.';
+      else if (saved.path.endsWith('/map.jinja')) next = 'Next: in step 3, tick "Use map.jinja" and pick this file to use its values in your states.';
       else if (beaconModuleName(saved)) next = 'The minions do not have it yet: press "Save and register on the minions".';
       else if (saved.url) next = `Use it in a state as ${saved.url}`;
       note(`Saved ${saved.path}. ${next}`);
       await loadTree();
       if (saved.path.endsWith('/map.jinja')) await loadMap();
+      if (saved.path.startsWith('/srv/salt/beacons/') && sb.refreshSavedBeacons) sb.refreshSavedBeacons();
       return true;
     } catch (err) {
       note(err.message, true);
@@ -628,7 +629,7 @@
             await loadTree();
             await loadMap();
             await openFile(`/srv/salt/${made.formula}/init.sls`);
-            note(`Created /srv/salt/${made.formula} with files/ and templates/. Next: add source files here, or go to step 2.`);
+            note(`Created /srv/salt/${made.formula} with files/ and templates/. Next: add source files here, list values per operating system in step 2 (map.jinja), or add states in step 3.`);
           } catch (err) {
             note(err.message, true);
           }
@@ -714,7 +715,7 @@
       el('p', { class: 'hint' }, 'If /srv/salt is connected to Git (Git tab), every file you save here shows up there as a change to commit.'));
   }
 
-  // ---- step 2: states -------------------------------------------------------------------------------
+  // ---- step 3: states -------------------------------------------------------------------------------
   const VALUE_TYPES = [['auto', 'automatic'], ['text', 'text'], ['lines', 'text, several lines'], ['number', 'number'], ['bool', 'True / False'], ['list', 'list, one per line'], ['yaml', 'YAML']];
 
   function valueControl(type, value) {
@@ -793,14 +794,6 @@
     const args = el('div', { class: 'sb-args' }, rows);
     const types = (sb.lib && sb.lib.requisites) || ['require', 'watch', 'onchanges'];
     const reqs = el('div', { class: 'sb-reqs' });
-    const values = (sb.map && sb.map.spec ? sb.map.spec.rows.map((row) => `{{ ${sb.map.spec.variable}.${row.key} }}`) : []).concat(sourceFiles());
-    const insert = (text) => {
-      const box = sb.lastValue && document.contains(sb.lastValue) ? sb.lastValue : args.querySelector('.sb-val');
-      if (!box || box.tagName === 'SELECT') return;
-      box.value = (box.value ? box.value : '') + text;
-      box.dispatchEvent(new Event('input'));
-      box.focus();
-    };
     fill(host,
       el('details', { class: 'sb-doc', open: true }, el('summary', null, `What ${info.name} does (from the minion's own documentation)`), el('pre', { class: 'output output-file' }, info.doc || 'No documentation.')),
       el('div', { class: 'git-row' }, field('ID of this state (unique in the file)', textInput({ id: 'sb-id', value: id }))),
@@ -810,8 +803,7 @@
       el('div', { class: 'git-row' },
         hidden ? el('button', { class: 'btn btn-small', type: 'button', onclick: (event) => { for (const row of rows) row.hidden = false; event.target.remove(); } }, `Show all ${info.args.length} arguments`) : null,
         el('button', { class: 'btn btn-small', type: 'button', onclick: () => args.append(argRow({ name: '', custom: true, required: true, default: null, type: 'text' }, true)) }, 'Add another argument')),
-      values.length ? el('div', { class: 'sb-chips' }, el('span', { class: 'hint' }, 'Click to insert into the value you are typing: '),
-        values.map((text) => el('button', { class: 'chip', type: 'button', onclick: () => insert(text) }, text))) : null,
+      el('div', { class: 'sb-chips', id: 'sb-value-chips' }, valueChips()),
       el('div', { class: 'panel-title sb-gap' }, 'Runs after / reacts to another state (optional)'),
       el('datalist', { id: 'sb-req-ids' }, existing.map((item) => el('option', { value: item.id }, `${item.module}: ${item.id}`))),
       el('datalist', { id: 'sb-req-modules' }, [...new Set(existing.map((item) => item.module).concat(['sls']))].map((module) => el('option', { value: module }))),
@@ -840,7 +832,8 @@
     })).filter((item) => item.module || item.id);
     const spec = {
       id: $('#sb-id').value.trim(), fun: sb.info.name, args, requisites, unless: $('#sb-unless').value, onlyif: $('#sb-onlyif').value,
-      map: sb.map && sb.map.spec ? { formula: sb.formula, variable: sb.map.spec.variable } : null,
+      map: sb.useMap && sb.useMap.variable ? { from: sb.useMap.from, variable: sb.useMap.variable }
+        : sb.map && sb.map.spec ? { formula: sb.formula, variable: sb.map.spec.variable } : null,
     };
     try {
       const made = await api('/api/builder/render', { kind: 'state', current: editorText(), spec });
@@ -954,12 +947,146 @@
       el('span', { class: 'hint' }, 'Pick an app and its states go straight into the file on the right: package, settings and service, written for Ubuntu.'));
   }
 
+  // ---- "Use map.jinja" in step 3 -------------------------------------------------------------------------
+  const MAP_PATH = /^\/srv\/salt\/(?:[^/]+\/)*map\.jinja$/;
+
+  // The map.jinja files on the master.
+  function mapFiles() {
+    return sb.tree ? sb.tree.entries.filter((entry) => entry.type === 'file' && MAP_PATH.test(entry.path)).map((entry) => entry.path) : [];
+  }
+
+  // The map.jinja files a state file imports, as paths on the master.
+  function importedMaps(text) {
+    return [...String(text || '').matchAll(/^\s*\{%-?\s*from\s+["']([^"']*map\.jinja)["']\s+import\s+([A-Za-z_]\w*)/gm)]
+      .map((match) => ({ path: '/srv/salt/' + match[1], variable: match[2] }));
+  }
+
+  // Put a value (a map value, a salt:// file) into the argument that was typed in last.
+  function insertValue(text) {
+    const box = sb.lastValue && document.contains(sb.lastValue) ? sb.lastValue : $('#sb-function .sb-val');
+    if (!box || box.tagName === 'SELECT') return note('Pick a state function and click into the value of an argument first.', true);
+    box.value = (box.value ? box.value : '') + text;
+    box.dispatchEvent(new Event('input'));
+    box.focus();
+  }
+
+  // The values that can go into an argument: those of the map.jinja in use, and the formula's source files.
+  function valueChips() {
+    const map = sb.useMap && sb.useMap.variable ? sb.useMap.keys.map((key) => `{{ ${sb.useMap.variable}.${key} }}`) : [];
+    const values = map.concat(sourceFiles());
+    return values.length ? [el('span', { class: 'hint' }, 'Click to insert into the value you are typing: ')]    // flat: el and fill unpack one level
+      .concat(values.map((text) => el('button', { class: 'chip', type: 'button', onclick: () => insertValue(text) }, text))) : [];
+  }
+
+  function mapRow() {
+    const files = mapFiles();
+    const imported = importedMaps(editorText()).find((item) => files.includes(item.path));
+    const own = `/srv/salt/${sb.formula}/map.jinja`;
+    const use = el('input', { type: 'checkbox', id: 'sb-usemap', checked: imported ? '' : null });
+    const pick = choice({ id: 'sb-map-file' }, files.map((file) => [file, file.slice('/srv/salt/'.length)]));
+    pick.value = imported ? imported.path : files.includes(own) ? own : (files[0] || '');
+    const values = el('div', { class: 'sb-chips', id: 'sb-map-values' });
+    const body = el('div', { class: 'sb-usemap-body', hidden: !imported },
+      el('div', { class: 'git-row' }, field('map.jinja on the master', pick)), values);
+    if (!imported) sb.useMap = null;
+    const drawValues = () => {
+      const info = sb.useMap;
+      fill(values, info ? [el('span', { class: 'hint' }, `${info.from} gives its values as ${info.variable}. Click one to put it into the argument you are typing: `)]
+        .concat(info.keys.length ? info.keys.map((key) => el('button', { class: 'chip', type: 'button', onclick: () => insertValue(`{{ ${info.variable}.${key} }}`) }, `{{ ${info.variable}.${key} }}`))
+          : [el('span', { class: 'hint' }, 'VRMachine cannot list its names; write them as ', code(`{{ ${info.variable}.<name> }}`), '.')]) : null);
+      const chips = $('#sb-value-chips');
+      if (chips) fill(chips, valueChips());
+    };
+    const read = (path) => api('/api/builder/map?path=' + encodeURIComponent(path));
+    // Import the map: the line goes to the top of the state file in the editor.
+    const take = async (path) => {
+      const target = await stateTarget();
+      if (!target) return false;
+      try {
+        const info = await read(path);
+        if (!info.variable) {
+          note(`${info.from} has no {% set name = ... %} line, so a state cannot import values from it. Open it in the editor to see what it holds.`, true);
+          return false;
+        }
+        const made = await api('/api/builder/render', { kind: 'usemap', current: editorText(), spec: { from: info.from, variable: info.variable } });
+        sb.useMap = info;
+        const example = `{{ ${info.variable}.${info.keys[0] || '<name>'} }}`;
+        openDraft(target, made.content, (made.added ? `Added the import line for ${info.from} at the top of the file.` : `The file imports ${info.from} already.`) +
+          ` Use its values in the arguments, for example ${example}.`);
+        return true;
+      } catch (err) {
+        note(err.message, true);
+        return false;
+      }
+    };
+    // Untick: the import line goes again, unless the file uses the map's values.
+    const drop = async (info) => {
+      if (!info) return true;
+      try {
+        const made = await api('/api/builder/render', { kind: 'dropmap', current: editorText(), spec: { from: info.from, variable: info.variable } });
+        if (made.inUse) {
+          note(`The import line for ${info.from} stays: the file uses ${info.variable} values. Take those out of the file first.`, true);
+          return false;
+        }
+        if (made.removed && sb.file) {
+          $('#sb-text').value = made.content;
+          refreshEditor();
+          note(`Took the import line for ${info.from} out of the file.`);
+        }
+        return true;
+      } catch (err) {
+        note(err.message, true);
+        return false;
+      }
+    };
+    use.addEventListener('change', async () => {
+      use.disabled = true;
+      if (use.checked) {
+        if (!pick.value) {
+          use.checked = false;
+          note('There is no map.jinja on the master yet. Make one in step 2.', true);
+        } else if (!(await take(pick.value))) {
+          use.checked = false;
+        }
+      } else if (await drop(sb.useMap)) {
+        sb.useMap = null;
+      } else {
+        use.checked = true;
+      }
+      use.disabled = false;
+      body.hidden = !use.checked;
+      drawValues();
+    });
+    pick.addEventListener('change', async () => {
+      if (!use.checked) return;
+      const before = sb.useMap;
+      if (before && before.path === pick.value) return;
+      pick.disabled = true;
+      if (before) await drop(before);    // a map whose values are in use keeps its import line; a file may import several
+      if (!(await take(pick.value)) && before) {
+        sb.useMap = before;
+        pick.value = before.path;
+      }
+      pick.disabled = false;
+      drawValues();
+    });
+    if (imported && (!sb.useMap || sb.useMap.path !== imported.path)) {
+      read(imported.path).then((info) => { sb.useMap = info; drawValues(); }).catch(() => {});
+    }
+    drawValues();
+    return el('div', { class: 'sb-apps sb-harden sb-usemap' },
+      el('label', { class: 'sb-harden-toggle' }, use, el('span', {}, el('strong', {}, 'Use map.jinja'),
+        el('span', { class: 'hint' }, files.length ? ' Import values that differ per operating system from a map.jinja on the master, and use them in the arguments.'
+          : ' There is no map.jinja on the master yet. Make one in step 2, then pick it here.'))),
+      body);
+  }
+
   async function paneState() {
     if (!sb.formula) return fill(pane(), needFormula());
     const target = await stateTarget();
     if (sb.step !== 'state') return;
     if (!sb.lib || !sb.lib.summary) {    // the apps work without the state library; the form for single states needs it
-      return fill(pane(), el('p', { class: 'hint' }, 'States are added to ', code(target || 'the open state file'), '.'), appsRow(), hardenRow(), needLibrary());
+      return fill(pane(), el('p', { class: 'hint' }, 'States are added to ', code(target || 'the open state file'), '.'), mapRow(), appsRow(), hardenRow(), needLibrary());
     }
     const catalog = sb.lib.catalog;
     const module = textInput({ id: 'sb-module', list: 'sb-modules', placeholder: 'type to search: pkg, file, service ...' });
@@ -990,6 +1117,7 @@
     fill(pane(),
       steps('For a quick start, pick an app: its states are ready to save and apply. Or pick a state module and one of its functions.', 'Fill in the arguments. The form comes from the minion, so it matches your Salt version.', 'Add the state to the file, repeat for more states, then save, check and dry-run on the right.'),
       el('p', { class: 'hint' }, 'States are added to ', code(target || 'the open state file'), '.'),
+      mapRow(),
       appsRow(),
       hardenRow(),
       el('div', { class: 'sb-chips' }, el('span', { class: 'hint' }, 'Common: '), common.map(([m, f, label]) =>
@@ -999,7 +1127,7 @@
       about, host);
   }
 
-  // ---- step 3: map.jinja ------------------------------------------------------------------------------
+  // ---- step 2: map.jinja ------------------------------------------------------------------------------
   function paneMap() {
     if (!sb.formula) return fill(pane(), needFormula());
     const existing = sb.map && sb.map.spec;
@@ -1030,7 +1158,7 @@
     families.addEventListener('change', () => draw(current().filter((row) => row.key || Object.values(row.values).some(Boolean))));
     draw(spec.rows);
     fill(pane(),
-      steps('List the values that differ between operating systems: package names, service names, paths.', 'Create map.jinja and save it.', `In step 2, use the values as {{ ${spec.variable}.package }}. The import line is added to the state file for you.`),
+      steps('List the values that differ between operating systems: package names, service names, paths.', 'Create map.jinja and save it.', `In step 3, tick "Use map.jinja" and pick this file: the import line goes into the state file, and its values, such as {{ ${spec.variable}.package }}, are a click away.`),
       sb.map && sb.map.exists && !existing ? el('p', { class: 'sb-warn' }, `/srv/salt/${sb.formula}/map.jinja exists but was not made here, so its values cannot be shown in this form. `,
         el('button', { class: 'btn btn-small', type: 'button', onclick: () => openFile(`/srv/salt/${sb.formula}/map.jinja`) }, 'Open it in the editor')) : null,
       el('div', { class: 'git-row' },
@@ -1049,7 +1177,7 @@
               const made = await api('/api/builder/render', { kind: 'map', spec: {
                 formula: sb.formula, variable: variable.value.trim(), grain: 'os_family', families: listed(), default: fallback.value, pillar: pillar.checked, rows: current(),
               } });
-              openDraft(made.path, made.content, 'map.jinja is in the editor. Press "Save to the master", then use its values in step 2.');
+              openDraft(made.path, made.content, 'map.jinja is in the editor. Press "Save to the master", then use its values in step 3.');
             } catch (err) {
               note(err.message, true);
             }
@@ -1101,7 +1229,30 @@
       });
     }
     else settings.raw = value('#sb-b-raw');
+    // "Add another argument": more items for the beacon's list of settings
+    settings.extra = [...document.querySelectorAll('#sb-b-extra .sb-arg')].filter((row) => row.querySelector('.sb-use').checked).map((row) => {
+      const type = row.querySelector('.sb-type').value;
+      return { name: row.querySelector('.sb-argname').value.trim(), value: row.querySelector('.sb-val').value, type: type === 'lines' ? 'text' : type };
+    }).filter((item) => item.name);
     return settings;
+  }
+
+  // Settings most beacons understand, offered when an argument is added. Any other name can be typed.
+  const BEACON_EXTRAS = [
+    ['disable_during_state_run', 'do not run while a state is being applied'],
+    ['emitatstartup', 'send an event when the minion starts'],
+    ['onchangeonly', 'send an event only when something changed'],
+    ['beacon_module', 'run another beacon module under this name'],
+  ];
+
+  // The beacon state files saved on the master, read again (after a save, or with Reload).
+  async function loadSavedBeacons() {
+    try {
+      sb.savedBeacons = await api('/api/builder/saved-beacons');
+    } catch (err) {
+      sb.savedBeacons = { error: err.message, files: [] };
+    }
+    if (sb.drawSavedBeacons) sb.drawSavedBeacons();
   }
 
   // ---- step 4, the CUSTOM entry: a beacon module of your own ---------------------------------------------
@@ -1344,6 +1495,35 @@
     const fields = el('div', { id: 'sb-b-fields' });
     const warn = el('p', { class: 'sb-warn' });
     const status = el('div', { id: 'sb-b-status' });
+    const extras = el('div', { class: 'sb-b-extra', id: 'sb-b-extra' });
+    const addExtra = () => {
+      const row = argRow({ name: '', custom: true, required: true, default: null, type: 'text' }, true);
+      const nameBox = row.querySelector('.sb-argname');
+      nameBox.setAttribute('list', 'sb-b-extra-names');
+      nameBox.placeholder = 'setting name';
+      row.lastChild.replaceWith(el('button', { class: 'btn btn-small', type: 'button', onclick: () => row.remove() }, 'Remove'));
+      extras.append(row);
+      nameBox.focus();
+      return row;
+    };
+    sb.addBeaconExtra = addExtra;
+    const saved = el('div', { class: 'sb-saved', id: 'sb-b-saved' });
+    sb.drawSavedBeacons = () => {
+      if (!document.contains(saved)) return;
+      const list = sb.savedBeacons;
+      if (!list) return fill(saved, el('p', { class: 'hint' }, 'Reading /srv/salt/beacons on the master...'));
+      if (list.error) return fill(saved, el('p', { class: 'sb-bad' }, list.error));
+      if (!list.files.length) return fill(saved, el('p', { class: 'hint' }, 'None yet. Create a beacon state above and press "Save to the master".'));
+      const on = live && live.answered ? Object.keys(live.active || {}) : null;
+      fill(saved, list.files.map((file) => el('div', { class: 'sb-saved-row' },
+        el('span', { class: 'mono' }, file.path.slice('/srv/salt/'.length)),
+        el('span', { class: 'hint' }, file.beacons.length
+          ? file.beacons.map((item) => `${item.how === 'present' ? '' : item.how + ': '}${item.name}${item.interval ? `, every ${item.interval} s` : ''}${on ? (on.includes(item.name) ? ', switched on' : ', not switched on') : ''}`).join(' · ')
+          : 'switches no beacon on'),
+        el('span', { class: 'hint' }, `state ${file.state}`),
+        el('button', { class: 'btn btn-small', type: 'button', onclick: () => openFile(file.path) }, 'Open'))));
+    };
+    sb.refreshSavedBeacons = loadSavedBeacons;
     const normal = el('div', { id: 'sb-b-normal' });
     const tool = el('div', { id: 'sb-b-custom' });
     const showBeacon = (beacon) => { pick.value = beacon; draw(); };
@@ -1357,6 +1537,8 @@
       const pack = packs.find((item) => item.name === pick.value);
       fill(status, pack ? bundledStatus(pack, live) : null);
       fill(fields, pack ? bundledFields(pack) : beaconFields(pick.value, own));
+      if (extras.dataset.beacon !== pick.value) fill(extras);    // the extra arguments belong to the beacon they were added for
+      extras.dataset.beacon = pick.value;
       name.value = pick.value;
       if (own && !interval.value.trim()) interval.value = '10';    // without an interval Salt would run the check every second
       if (pack) interval.value = interval.value.trim() || String(pack.interval);
@@ -1383,6 +1565,11 @@
       status,
       el('div', { class: 'git-row' }, field('File name (under /srv/salt/beacons)', name), field('Check every (seconds)', interval)),
       warn, fields,
+      el('div', { class: 'panel-title sb-gap' }, 'More arguments (optional)'),
+      el('p', { class: 'hint' }, 'Any other setting of this beacon, from its documentation. Each one becomes one more line of its list in the YAML.'),
+      el('datalist', { id: 'sb-b-extra-names' }, BEACON_EXTRAS.map(([value, label]) => el('option', { value }, label))),
+      extras,
+      el('div', { class: 'git-row' }, el('button', { class: 'btn btn-small', type: 'button', id: 'sb-b-add-arg', onclick: addExtra }, 'Add another argument')),
       el('div', { class: 'git-row' },
         el('button', {
           class: 'btn btn-primary', type: 'button', id: 'sb-b-create',
@@ -1407,11 +1594,44 @@
       steps('A beacon runs on the minion and sends an event to the master when something happens.', 'Create the beacon state, save it, and apply it to the minion (Dry run, then Apply).', 'In step 5, tell the master what to do when the event arrives.'),
       el('div', { class: 'git-row' }, field('Beacon', pick)),
       normal, tool,
+      el('div', { class: 'panel-title sb-gap' }, 'Beacon states saved on the master ',
+        el('button', { class: 'btn btn-small', type: 'button', id: 'sb-b-saved-reload', onclick: loadSavedBeacons }, 'Reload')),
+      saved,
       el('div', { class: 'panel-title sb-gap' }, `Beacons on ${minion()} `, el('button', { class: 'btn btn-small', type: 'button', onclick: () => loadBeacons(true) }, live ? 'Reload' : 'Ask the minion')),
       !live ? el('p', { class: 'hint' }, 'Not asked yet.')
         : !live.answered ? el('p', { class: 'sb-warn' }, 'The minion did not answer.')
           : el('p', { class: 'hint' }, 'Switched on: ', active.length ? active.join(', ') : 'none', ' · Available: ', live.available.join(', ')));
     draw();
+    sb.drawSavedBeacons();
+    loadSavedBeacons();
+  }
+
+  // What is typed into the beacon form, so a redraw (the minion answered) can put it back.
+  function keepBeaconForm() {
+    const fields = [...document.querySelectorAll('#sb-b-normal [id]')].filter((node) => /^(INPUT|TEXTAREA|SELECT)$/.test(node.tagName))
+      .map((node) => ({ id: node.id, value: node.value, checked: node.checked }));
+    const extras = [...document.querySelectorAll('#sb-b-extra .sb-arg')].map((row) => ({
+      name: row.querySelector('.sb-argname').value, type: row.querySelector('.sb-type').value, value: row.querySelector('.sb-val').value, use: row.querySelector('.sb-use').checked,
+    }));
+    const beacon = $('#sb-beacon') ? $('#sb-beacon').value : '';
+    return () => {
+      if (!$('#sb-beacon') || $('#sb-beacon').value !== beacon) return;
+      for (const item of fields) {
+        const node = document.getElementById(item.id);
+        if (!node || node.id === 'sb-beacon') continue;
+        if (node.type === 'checkbox') node.checked = item.checked;
+        else node.value = item.value;
+      }
+      for (const item of extras) {
+        if (!sb.addBeaconExtra) break;
+        const row = sb.addBeaconExtra();
+        row.querySelector('.sb-argname').value = item.name;
+        row.querySelector('.sb-type').value = item.type;
+        row.querySelector('.sb-type').dispatchEvent(new Event('change'));
+        row.querySelector('.sb-val').value = item.value;
+        row.querySelector('.sb-use').checked = item.use;
+      }
+    };
   }
 
   async function loadBeacons(redraw) {
@@ -1423,7 +1643,9 @@
     }
     if (redraw && sb.step === 'beacon') {
       if ($('#sb-beacon')) sb.pickBeacon = $('#sb-beacon').value;    // stay on the beacon that is picked
+      const restore = keepBeaconForm();    // and keep what was typed while the minion was answering
       render();
+      restore();
     }
   }
 

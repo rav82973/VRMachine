@@ -203,18 +203,31 @@ A "formula" is one folder per thing you manage, for example `web`.
    add source files. "Choose a file from this PC" loads a text file of up to
    200 KB into the editor; Windows line ends are converted when it is saved.
    The list shows every file with the `salt://` address a state uses for it.
-2. **States**: for a quick start, pick an app from the **Apps** list (below)
+2. **map.jinja**: a table of values per operating system family, such as
+   the package or service name, saved as `/srv/salt/<formula>/map.jinja`.
+3. **States**: for a quick start, pick an app from the **Apps** list (below)
    or tick **Harden** for ready-made hardening rules (below).
    For a state of your own, pick a state module and function, fill in its
    arguments, add requisites (require, watch, onchanges) and add the state to
    the file. The form and the documentation come from the **state library**
    (below), so they match the Salt version on your minion.
-3. **map.jinja**: a table of values per operating system family. The import
-   line is added to your state file when you use a value such as
-   `{{ web.package }}`.
+   Tick **Use map.jinja** and pick one of the map.jinja files on the master:
+   its import line goes to the top of the state file, for example
+   `{% from "web/map.jinja" import web with context %}`, and its values are
+   listed as buttons such as `{{ web.package }}` that put the value into the
+   argument you are typing. Any map.jinja under `/srv/salt` can be picked,
+   also one of another formula or one that was not made here. Untick it and
+   the import line goes again, unless the file still uses its values.
 4. **Beacons**: creates a state that switches a beacon on with
    `beacon.present` (service, diskusage, memusage, load, inotify, or any other
    beacon with its own settings). Apply it to the minion like any state.
+   **Add another argument** adds any other setting of the beacon from its
+   documentation, such as `disable_during_state_run: True`, with the same
+   value types as a state argument; each one becomes one more item of the
+   beacon's list in the YAML. **Beacon states saved on the master** lists the
+   files in `/srv/salt/beacons`, the beacon each one switches on, its
+   interval and whether it is switched on on the minion; **Open** puts one in
+   the editor.
    The last entry of the list, **CUSTOM**, is for a beacon of your own (below).
 5. **Reactor**: describes what the master does when an event arrives, writes
    the reactor file, and connects an event tag to it in `reactor.conf`.
@@ -244,7 +257,7 @@ brings the text back.
 
 ### Apps: ready-made states
 
-The **Apps** list at the top of step 2 holds complete sets of states for
+The **Apps** list in step 3 holds complete sets of states for
 common apps. Pick one and its states go straight into the state file in the
 editor, below what is already there. Then **Save to the master**, **Dry run**
 and **Apply**. The list works before the state library is loaded.
@@ -301,7 +314,7 @@ and **Apply**. The list works before the state library is loaded.
 
 ### Harden: hardening rules for Ubuntu
 
-Tick **Harden** in step 2 and ten rules are listed, all ticked. Untick what
+Tick **Harden** in step 3 and ten rules are listed, all ticked. Untick what
 you do not want and press "Add the ticked rules to the file".
 
 | Rule | What it writes on the minion |
