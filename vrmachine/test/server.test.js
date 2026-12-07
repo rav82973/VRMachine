@@ -539,6 +539,13 @@ test('assistant: finds Lemonade, takes the first model it lists, and learns the 
   assert.deepEqual(res.data.models, ['Llama-3.2-1B-Instruct-Hybrid', 'Phi-3.5-Mini-Instruct-GGUF']);
   assert.equal(res.data.model, 'Llama-3.2-1B-Instruct-Hybrid');
   assert.equal(res.data.profile, null);
+  assert.equal(res.data.configuredMissing, false);
+  // llmModel names a model Lemonade has (case does not matter), or one it does not have
+  const lemonade = `http://127.0.0.1:${llmServer.address().port}/api/v1`;
+  const there = await assistant.status({ llmBaseUrl: lemonade, llmModel: 'phi-3.5-mini-instruct-gguf', dataDir: path.join(work, 'data') });
+  assert.deepEqual([there.model, there.configuredMissing], ['Phi-3.5-Mini-Instruct-GGUF', false]);
+  const missing = await assistant.status({ llmBaseUrl: lemonade, llmModel: 'Qwen2.5-3B-Instruct-Hybrid', dataDir: path.join(work, 'data') });
+  assert.deepEqual([missing.model, missing.configured, missing.configuredMissing], ['Qwen2.5-3B-Instruct-Hybrid', 'Qwen2.5-3B-Instruct-Hybrid', true]);
 
   res = await api('/api/assistant/learn', { method: 'POST', body: {} });
   assert.equal(res.status, 200);
@@ -622,6 +629,10 @@ test('assistant helpers: JSON extraction and model choice', () => {
   assert.equal(assistant.pickModel(['a', 'b'], '', ''), 'a');
   assert.equal(assistant.pickModel(['a', 'b'], 'b', ''), 'b');
   assert.equal(assistant.pickModel(['a', 'b'], '', 'configured-model'), 'configured-model');
+  // a model added in Lemonade by hand is listed as user.<name>; the config may leave the prefix out
+  assert.equal(assistant.pickModel(['Qwen2.5-3B-Instruct-NPU', 'user.Qwen2.5-3B-Instruct-Hybrid'], '', 'Qwen2.5-3B-Instruct-Hybrid'), 'user.Qwen2.5-3B-Instruct-Hybrid');
+  assert.equal(assistant.pickModel(['qwen2.5-3b-instruct-hybrid'], '', 'Qwen2.5-3B-Instruct-Hybrid'), 'qwen2.5-3b-instruct-hybrid');
+  assert.equal(assistant.findModel(['a'], 'missing'), '');
   assert.equal(assistant.pickModel(['a'], 'missing', 'configured-model'), 'configured-model');
   assert.equal(assistant.pickModel([], '', ''), '');
 });
