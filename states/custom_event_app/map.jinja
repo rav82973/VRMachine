@@ -1,0 +1,25 @@
+{#- Custom Event App: the values that differ per operating system family.
+    Other files of this use case import them:
+      {% from "custom_event_app/map.jinja" import custom_event_app with context %}
+    and use them as {{ custom_event_app.status_file }}.
+    Change a value here and every file that uses it follows.
+    Pillar can override any of them under the key "custom_event_app". -#}
+{% set os_values = salt['grains.filter_by']({
+    'Debian': {
+        'app_dir': '/opt/custom-event-app',
+        'status_file': '/opt/custom-event-app/app.status',
+        'config_file': '/etc/default/custom-event-app',
+        'log_file': '/var/log/custom-event-app.log',
+    },
+    'RedHat': {
+        'app_dir': '/opt/custom-event-app',
+        'status_file': '/opt/custom-event-app/app.status',
+        'config_file': '/etc/sysconfig/custom-event-app',
+        'log_file': '/var/log/custom-event-app.log',
+    },
+}, grain='os_family', default='Debian') %}
+{% do os_values.update({
+    'healthy_text': 'ok',
+    'check_every': 5,
+}) %}
+{% set custom_event_app = salt['pillar.get']('custom_event_app', default=os_values, merge=True) %}
