@@ -366,6 +366,8 @@ function createApp(options) {
     if (kind === 'app') return appStates.add(body.current, spec.app);    // a ready-made set of states for a common app
     if (kind === 'harden') return hardening.add(body.current, spec.rules);    // the hardening rules that are ticked
     if (kind === 'map') return { content: builder.renderMap(spec), path: `/srv/salt/${builder.checkFormula(spec.formula)}/map.jinja` };
+    if (kind === 'usemap') return builder.useMap(body.current, spec);      // "Use map.jinja" ticked: the import line
+    if (kind === 'dropmap') return builder.dropMap(body.current, spec);    // and unticked again
     if (kind === 'reactor') {
       const content = builder.renderReactor(spec);
       return { content, path: builder.checkPath(`/srv/reactor/${String(spec.file || spec.id || '').trim()}.sls`, true).path };
@@ -410,8 +412,15 @@ function createApp(options) {
     };
   }
 
-  // The values of an existing map.jinja, when the State Builder wrote it.
+  // The values of an existing map.jinja, when the State Builder wrote it. With ?path=, any map.jinja under
+  // /srv/salt: how a state imports it, its variable and the names of its values ("Use map.jinja" in step 3).
   async function builderMap(query) {
+    if (query.get('path')) {
+      const wanted = String(query.get('path'));
+      builder.mapInfo(wanted, '');    // refuse anything that is not a map.jinja under /srv/salt before reading it
+      const file = await builder.readFile(ssh, await targetFor(config.masterVm), wanted);
+      return builder.mapInfo(file.path || wanted, file.content);
+    }
     const formula = builder.checkFormula(query.get('formula'));
     try {
       const file = await builder.readFile(ssh, await targetFor(config.masterVm), `/srv/salt/${formula}/map.jinja`);
@@ -652,6 +661,7 @@ function createApp(options) {
     'GET /api/builder/reactor': async () => builder.reactorConf(ssh, await targetFor(config.masterVm)),
     'POST /api/builder/reactor': async (body) => builder.saveReactorConf(ssh, await targetFor(config.masterVm), body.mappings),
     'GET /api/builder/beacons': () => builderBeacons(),
+    'GET /api/builder/saved-beacons': async () => ({ files: await builder.savedBeacons(ssh, await targetFor(config.masterVm)) }),
     'POST /api/builder/beacon-module/check': (body) => builderBeaconCheck(body),
     'POST /api/builder/beacon-module': (body) => builderBeaconRegister(body),
     'POST /api/builder/beacon-module/install': (body) => builderBeaconInstall(body),

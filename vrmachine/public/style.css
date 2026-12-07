@@ -486,6 +486,16 @@ textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px
 .y-jinja { color: #ff8fb1; }
 .y-punct { color: #8a98a6; }
 .sb-harden { display: block; }
+.sb-usemap-body { margin-top: 10px; }
+.sb-usemap-body .git-row { margin-bottom: 6px; }
+.sb-b-extra { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.sb-b-extra .sb-arg { grid-template-columns: minmax(180px, 1.4fr) 120px minmax(0, 1fr) auto; align-items: center; }
+.sb-b-extra .sb-arg .sb-argname { width: 100%; min-width: 0; }
+.sb-b-extra .sb-arg > .btn-small { grid-column: auto; margin: 0; }
+.sb-saved { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.sb-saved-row { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; font-size: 13px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.sb-saved-row .hint { min-width: 0; }
+.sb-saved-row .btn-small { margin-left: auto; flex: none; }
 .sb-harden-toggle { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; }
 .sb-harden-toggle input, .sb-harden-item input { margin-top: 3px; flex: none; }
 .sb-harden-list { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }

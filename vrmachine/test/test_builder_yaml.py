@@ -144,6 +144,23 @@ class StateFiles(unittest.TestCase):
         self.assertEqual(index["contents"], 'say "hi"')
         self.assertEqual(index["require"], [{"pkg": "web_package"}])
 
+    def test_a_map_from_another_folder_reaches_the_state(self):
+        """"Use map.jinja" with a map of another formula: the import line and a value it gives."""
+        map_text = build("renderMap", {
+            "formula": "common", "variable": "common", "families": ["Debian"], "default": "Debian",
+            "rows": [{"key": "editor", "values": {"Debian": "vim-nox"}}],
+        })
+        used = build("useMap", "# my states\n", {"from": "common/map.jinja", "variable": "common"})
+        added = build("addState", used["content"], {
+            "id": "editor", "fun": "pkg.installed", "map": {"from": "common/map.jinja", "variable": "common"},
+            "args": [{"name": "name", "value": "{{ common.editor }}"}],
+        })
+        self.assertEqual(added["content"].count('{% from "common/map.jinja" import common with context %}'), 1)
+        data = load(added["content"], files={"common/map.jinja": map_text})
+        self.assertEqual(arguments(data["editor"]["pkg.installed"])["name"], "vim-nox")
+        dropped = build("dropMap", used["content"], {"from": "common/map.jinja", "variable": "common"})
+        self.assertEqual(dropped["content"], "# my states\n")
+
     def test_map_round_trip(self):
         spec = {"formula": "db", "variable": "db", "grain": "os_family", "families": ["Debian", "Suse"], "default": "Suse", "pillar": False,
                 "rows": [{"key": "service", "values": {"Debian": "postgresql", "Suse": "postgresql"}}]}
@@ -203,6 +220,22 @@ class BeaconFiles(unittest.TestCase):
     def test_other_beacon_with_own_settings(self):
         _, args = self.beacon({"beacon": "status", "name": "status", "settings": {"raw": "- loadavg:\n    - all\n- time:\n    - all", "interval": "60"}})
         self.assertEqual(args[2:], [{"loadavg": ["all"]}, {"time": ["all"]}, {"interval": 60}])
+
+
+    def test_more_arguments_keep_their_types(self):
+        _, args = self.beacon({"beacon": "service", "name": "web", "settings": {"services": "nginx", "interval": "10", "extra": [
+            {"name": "disable_during_state_run", "value": "True", "type": "bool"},
+            {"name": "delay", "value": "30", "type": "number"},
+            {"name": "label", "value": "front end: web", "type": "text"},
+            {"name": "tags", "value": "web\nfront", "type": "list"},
+            {"name": "limits", "value": "low: 1\nhigh: 5", "type": "yaml"}]}})
+        data = arguments(args)
+        self.assertIs(data["disable_during_state_run"], True)
+        self.assertEqual(data["delay"], 30)
+        self.assertEqual(data["label"], "front end: web")
+        self.assertEqual(data["tags"], ["web", "front"])
+        self.assertEqual(data["limits"], {"low": 1, "high": 5})
+        self.assertEqual(data["interval"], 10)
 
 
 class OrchestrationFiles(unittest.TestCase):

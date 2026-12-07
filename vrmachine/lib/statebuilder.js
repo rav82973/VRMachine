@@ -28,6 +28,8 @@ const MAX_FILE = 200 * 1024;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,79}$/;
 const FORMULA = /^[a-z][a-z0-9_]{0,39}$/;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,59}$/;
+// Where a map.jinja sits under /srv/salt, written the way a state imports it: "web/map.jinja".
+const MAP_FROM = /^(?:[a-z0-9_][a-z0-9_-]{0,59}\/){0,8}map\.jinja$/i;
 const FUNCTION = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/i;
 const STATE_ID = /^[A-Za-z0-9_\/.][A-Za-z0-9_\/.@ -]{0,119}$/;
 const EVENT_TAG = /^[A-Za-z0-9_.*?\/\[\]-]{1,200}$/;
@@ -187,8 +189,31 @@ function renderState(spec) {
   return out.length ? `${head}\n${out.join('\n')}\n` : `${head} []\n`;
 }
 
-function importLine(formula, variable) {
-  return `{% from "${formula}/map.jinja" import ${variable} with context %}`;
+// The path a state imports a map.jinja by. A map is given as { from: "web/map.jinja" } or, as before, { formula: "web" }.
+function mapFrom(map) {
+  const from = map && map.from !== undefined && map.from !== null ? String(map.from) : `${String((map && map.formula) || '')}/map.jinja`;
+  const formulaOk = (map && map.from !== undefined && map.from !== null) || FORMULA.test(String((map && map.formula) || ''));
+  if (!MAP_FROM.test(from) || !formulaOk) throw bad('That map.jinja cannot be imported. Pick one under /srv/salt.');
+  return from;
+}
+
+function mapVariable(map) {
+  const variable = String((map && map.variable) || '');
+  if (!NAME.test(variable)) throw bad('The map.jinja variable or formula name is not usable.');
+  return variable;
+}
+
+function importLine(from, variable) {
+  return `{% from "${from}" import ${variable} with context %}`;
+}
+
+// Lines that import something from a Jinja file: they are not a use of the variable they import.
+const IMPORT_LINE = /^\s*\{%-?\s*(?:from\s+["'][^"']+["']\s+)?import\b.*$/;
+
+// Does the text use a Jinja variable anywhere, other than in an import line?
+function usesVariable(text, variable) {
+  const rest = String(text || '').split('\n').filter((line) => !IMPORT_LINE.test(line)).join('\n');
+  return new RegExp('\\{[{%][^}]*?\\b' + variable + '\\b').test(rest);
 }
 
 // Add one state to the text of a state file. Returns the new text and the block that was added.
@@ -199,9 +224,12 @@ function addState(current, spec) {
   const idLine = new RegExp('^(?:' + [id, quote(id), `"${id}"`].map((text) => text.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')).join('|') + ')\\s*:\\s*$', 'm');
   if (idLine.test(content)) throw bad(`This file already has a state with the ID "${id}". IDs must be unique, so pick another one.`, 409);
   const map = spec.map || null;
-  if (map && map.variable && map.formula && new RegExp('\\{\\{\\s*' + map.variable + '[.\\[]').test(block)) {
-    if (!NAME.test(map.variable) || !FORMULA.test(map.formula)) throw bad('The map.jinja variable or formula name is not usable.');
-    if (!content.includes(importLine(map.formula, map.variable))) content = importLine(map.formula, map.variable) + '\n\n' + content.replace(/^\n+/, '');
+  if (map && map.variable && (map.formula || map.from)) {
+    const variable = mapVariable(map);
+    const line = importLine(mapFrom(map), variable);
+    if (new RegExp('\\{\\{\\s*' + variable + '[.\\[]').test(block) && !content.split('\n').some((text) => text.trim() === line)) {
+      content = line + '\n\n' + content.replace(/^\n+/, '');
+    }
   }
   content = content.replace(/\n*$/, '');
   content = (content ? content + '\n\n' : '') + block;
@@ -287,6 +315,51 @@ function parseMap(text) {
     families,
     rows: keys.map((key) => ({ key, values: Object.fromEntries(families.map((family) => [family, String(lookup[family][key] === undefined ? '' : lookup[family][key])])) })),
   };
+}
+
+// "Use map.jinja" in the States step: put the import line at the top of the state file.
+function useMap(current, map) {
+  const variable = mapVariable(map);
+  const line = importLine(mapFrom(map), variable);
+  const content = String(current || '').replace(/\r\n?/g, '\n');
+  if (content.split('\n').some((text) => text.trim() === line)) return { content, added: false, line };
+  const rest = content.replace(/^\n+/, '');
+  return { content: rest ? `${line}\n\n${rest}` : `${line}\n`, added: true, line };
+}
+
+// Untick "Use map.jinja": take the import line out again, unless the file still uses the variable.
+function dropMap(current, map) {
+  const variable = mapVariable(map);
+  const line = importLine(mapFrom(map), variable);
+  const lines = String(current || '').replace(/\r\n?/g, '\n').split('\n');
+  const at = lines.findIndex((text) => text.trim() === line);
+  if (at < 0) return { content: lines.join('\n'), removed: false, inUse: false };
+  if (usesVariable(lines.filter((text, index) => index !== at).join('\n'), variable)) return { content: lines.join('\n'), removed: false, inUse: true };
+  lines.splice(at, 1);
+  if (lines[at] === '') lines.splice(at, 1);    // and the blank line that followed it
+  return { content: lines.join('\n'), removed: true, inUse: false };
+}
+
+// What the States step needs to know about a map.jinja on the master: how to import it, its
+// variable and the names of its values. A map the State Builder wrote is read exactly; for any
+// other, the variable is the "set" that is named after its folder (or the last one), and the
+// names are the quoted keys that hold a plain value.
+function mapInfo(filePath, text) {
+  const full = checkPath(filePath, true).path;
+  const found = /^\/srv\/salt\/(.+)$/.exec(full);
+  if (!found || !MAP_FROM.test(found[1])) throw bad('Pick a map.jinja under /srv/salt.');
+  const from = found[1];
+  const spec = parseMap(text);
+  if (spec) return { path: full, from, variable: spec.variable, keys: spec.rows.map((row) => row.key), madeHere: true, spec };
+  const source = String(text || '');
+  const folder = from.split('/').slice(-2, -1)[0] || '';
+  const sets = [...source.matchAll(/\{%-?\s*set\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/g)].map((match) => match[1]);
+  const variable = sets.includes(folder) ? folder : (sets[sets.length - 1] || '');
+  const keys = [];
+  for (const match of source.matchAll(/['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*:\s*(?=['"\d[-]|True\b|False\b|true\b|false\b|None\b|null\b)/g)) {
+    if (!keys.includes(match[1]) && keys.length < 40) keys.push(match[1]);
+  }
+  return { path: full, from, variable: NAME.test(variable) ? variable : '', keys, madeHere: false, spec: null };
 }
 
 // ---- reactor ------------------------------------------------------------------------------------
@@ -502,10 +575,22 @@ function renderBeacon(spec) {
     if (body.length && !body[0].startsWith('- ')) throw bad('Write the settings as a YAML list: every setting starts with "- ", as in the beacon\'s documentation.');
     for (const line of body) out.push('    ' + line);
   }
-  if (String(settings.interval || '').trim()) {
-    if (!/^\d{1,6}$/.test(String(settings.interval).trim())) throw bad('The interval is a number of seconds.');
-    out.push(`    - interval: ${String(settings.interval).trim()}`);
+  const interval = String(settings.interval || '').trim();
+  if (interval && !/^\d{1,6}$/.test(interval)) throw bad('The interval is a number of seconds.');
+  // More arguments, added under "Add another argument": each one more item of the list.
+  const taken = new Set(out.map((line) => (/^ {4}- ([^:\s]+):/.exec(line) || [])[1]).filter(Boolean));
+  if (interval) taken.add('interval');
+  const extras = Array.isArray(settings.extra) ? settings.extra : [];
+  if (extras.length > 30) throw bad('That is more than 30 extra arguments.');
+  for (const arg of extras) {
+    const argName = String((arg && arg.name) || '').trim();
+    if (!argName) continue;
+    if (REQUISITES.includes(argName)) throw bad(`"${argName}" is a requisite, not a setting of the beacon. Add it in the editor.`);
+    if (taken.has(argName)) throw bad(`"${argName}" is already set by the form above. Change it there, or pick another name.`);
+    taken.add(argName);
+    out.push(renderArg({ name: argName, value: arg.value, type: arg.type }));
   }
+  if (interval) out.push(`    - interval: ${interval}`);
   // Salt 3008 cannot add a beacon that has no settings at all: beacons.add waits a minute and then fails.
   if (out.length === 2) throw bad('Give the beacon at least one setting. The interval is enough, for example 10.');
   const tag = (BEACONS[beacon] && BEACONS[beacon].tag) || `salt/beacon/*/${beacon}/*`;
@@ -535,6 +620,48 @@ function renderBeacon(spec) {
     `beacon_${name}:`,
     '  beacon.present:',
   ].concat(out).join('\n') + '\n';
+}
+
+// Which beacons a state file switches on: the "- name:" of each beacon.present, with its interval.
+function beaconsIn(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  const found = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const head = /^(\s+)beacon\.(present|absent|enabled|disabled):\s*$/.exec(lines[i]);
+    if (!head) continue;
+    const item = { name: '', interval: null, how: head[2] };
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const line = lines[j];
+      if (line.trim() && (line.length - line.trimStart().length) <= head[1].length) break;
+      const name = /^\s+-\s+name:\s*['"]?([A-Za-z0-9_]+)['"]?\s*$/.exec(line);
+      if (name && !item.name) item.name = name[1];
+      const every = /^\s+-\s+interval:\s*(\d+)\s*$/.exec(line);
+      if (every) item.interval = Number(every[1]);
+    }
+    if (item.name) found.push(item);
+  }
+  return found;
+}
+
+// The beacon state files saved on the master (/srv/salt/beacons/*.sls) and what each one switches on.
+async function savedBeacons(ssh, target) {
+  const command = "for f in /srv/salt/beacons/*.sls; do [ -f \"$f\" ] || continue; printf '\\036%s\\037' \"$f\"; head -c 65536 \"$f\"; done 2>/dev/null; true";
+  const exec = await ssh.run(target, command, { timeoutMs: 20000 });
+  const files = [];
+  for (const chunk of String(exec.stdout || '').split('\x1e').slice(1)) {
+    const cut = chunk.indexOf('\x1f');
+    if (cut < 0) continue;
+    const file = chunk.slice(0, cut);
+    try {
+      checkPath(file, true);
+    } catch (err) {
+      continue;    // names VRMachine will not touch
+    }
+    const text = chunk.slice(cut + 1);
+    files.push({ path: file, state: stateName(file), beacons: beaconsIn(text), madeHere: /Made with the State Builder/.test(text) });
+  }
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  return files;
 }
 
 // ---- orchestration --------------------------------------------------------------------------------
@@ -811,7 +938,7 @@ async function saveReactorConf(ssh, target, mappings) {
 module.exports = {
   ROOTS, REACTOR_CONF, MAX_FILE, BEACONS, REQUISITES, TYPES,
   checkPath, checkFormula, saltUrl, stateName, scalar, renderArg, renderState, addState, formulaStub,
-  renderMap, parseMap, renderReactor, renderReactorConf, parseReactorConf, checkMappings, renderBeacon,
+  renderMap, parseMap, useMap, dropMap, mapInfo, usesVariable, renderReactor, renderReactorConf, parseReactorConf, checkMappings, renderBeacon,
   renderOrchestration, parseOrchestration, TARGET_TYPES,
-  tree, scaffold, readFile, writeFile, reactorConf, saveReactorConf,
+  tree, scaffold, readFile, writeFile, reactorConf, saveReactorConf, beaconsIn, savedBeacons,
 };
