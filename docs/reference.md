@@ -30,7 +30,7 @@ to do when something fails.
 | `masterCloudInit`, `minionCloudInit` | cloud-init file applied when each VM is created |
 | `uiPort` | Port of the VRMachine page |
 | `llmBaseUrl` | Address of Lemonade's API. Empty = try `http://localhost:13305/api/v1`, then port 8000 |
-| `llmModel` | Model the assistant uses, as Lemonade names it. Empty = the first model Lemonade lists |
+| `llmModel` | Model the assistant uses, as Lemonade names it, for example `Qwen2.5-3B-Instruct-Hybrid`. A model added to Lemonade by hand is listed as `user.<name>`; either spelling works. Empty = the first model Lemonade lists. The README's "Which model to use" has recommendations |
 | `ubuntuRelease`, `saltLts` | Ubuntu image and Salt LTS line (3008 or 3006) |
 | `masterCpus`, `masterMemory`, `masterDisk`, `minion...` | VM sizes (used when a VM is created) |
 
@@ -537,7 +537,9 @@ ignores.
 The Assistant tab talks to Lemonade Server on this PC through its
 OpenAI-compatible API. Start Lemonade and download a model in it first. The
 Model list shows what Lemonade has; `llmModel` in the config picks the one
-used by default. The model stores nothing: what the assistant knows about the
+used by default. When Lemonade has no model by that name, the status at the
+top of the tab says so, and the first model in the list is used until you
+download it or pick another. The model stores nothing: what the assistant knows about the
 lab is in `vrmachine/data/environment.json` on this PC.
 
 - **Learn the lab**: collects the Salt version, the accepted minions, their
