@@ -7,7 +7,6 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
 
 const { createApp } = require('../server');
 const minions = require('../lib/minions');
@@ -306,48 +305,13 @@ test('the orchestration notes are chosen to fit the request', () => {
   assert.ok(knowledge.select('orchestration', 'zzz', { maxChars: 3000 }).titles.length > 0, 'a vague question still gets the basics');
 });
 
-test('the model drafts an orchestration with the notes, the minions and the state names in front of it', async (t) => {
-  const answer = { text: 'Updates one minion, then the other.\n```yaml\nfirst:\n  salt.state:\n    - tgt: salt-minion\n    - sls: web\nextra:\n  pkg.installed:\n    - name: curl\nodd:\n  salt.teleport:\n    - tgt: web2\n```' };
-  const seen = [];
-  const model = http.createServer((req, res) => {
-    const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => {
-      res.setHeader('Content-Type', 'application/json');
-      if (req.url === '/api/v1/models') return res.end(JSON.stringify({ data: [{ id: 'Qwen3-4B-GGUF' }] }));
-      seen.push(JSON.parse(Buffer.concat(chunks).toString()));
-      res.end(JSON.stringify({ choices: [{ message: { content: answer.text } }] }));
-    });
-  });
-  await new Promise((resolve) => model.listen(0, '127.0.0.1', resolve));
-  const config = makeConfig({ llmBaseUrl: `http://127.0.0.1:${model.address().port}/api/v1` });
+test('the orchestration notes can be read in the page, and the Assistant tab gets them', async (t) => {
+  const config = makeConfig();
   const { app, call } = await startApp(fakeLab(), config);
-  t.after(() => { app.close(); model.close(); });
-
-  let reply = await call('/api/builder/draft', { kind: 'orchestrate', prompt: 'apply web on salt-minion, then on web2', minions: ['salt-minion', 'web2', 'bad name;'], states: ['web', 'labtest', 'orch.old', 'top'] });
-  assert.equal(reply.status, 200);
-  assert.ok(reply.data.content.startsWith('first:\n  salt.state:'));
-  assert.ok(reply.data.shown.includes('Orchestration: Order, requisites and stopping on failure'));
-  assert.match(reply.data.warnings.join(' | '), /salt\.teleport, which Salt does not have/);
-  assert.match(reply.data.warnings.join(' | '), /pkg\.installed directly.*would run on the master itself/);
-  const system = seen[0].messages[0].content;
-  assert.match(system, /Task: write one orchestration file\./);
-  assert.match(system, /## salt\.state: apply states on minions/);
-  assert.match(system, /Minions: salt-minion, web2\n/);
-  assert.match(system, /State files that exist \(use these names with "- sls:"\): web, labtest\n?/);
-  assert.ok(!system.includes('bad name'));
-
-  answer.text = 'Use salt.wait_for_event with the tag salt/minion/*/start.';
-  reply = await call('/api/builder/explain', { question: 'In orchestration, how do I wait for a reboot?' });
-  assert.ok(reply.data.shown.includes('Orchestration: salt.wait_for_event: wait for minions to report'));
-  assert.match(seen[1].messages[0].content, /Reference notes on orchestration:/);
-  assert.match(seen[1].messages[0].content, /id_list/);
-
-  reply = await call('/api/builder/knowledge');
+  t.after(() => app.close());
+  const reply = await call('/api/builder/knowledge');
   assert.equal(reply.data.topics[0].id, 'orchestration');
   assert.ok(reply.data.topics[0].text.length > 8000);
-
-  // The Assistant tab gets the notes as well when the request is about orchestration.
   assert.match(assistant.stateNotes(config, 'explain orchestration to me'), /Notes on orchestration/);
   assert.equal(assistant.stateNotes(config, 'is the minion up?'), '');
 });

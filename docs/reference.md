@@ -13,7 +13,7 @@ to do when something fails.
 [The State Builder](#the-state-builder) ·
 [Reports](#reports) ·
 [Plugins](#plugins) ·
-[The assistant](#the-assistant-lemonade-and-a-qwen-model) ·
+[The assistant](#the-assistant-lemonade) ·
 [Safety notes](#safety-notes-for-this-lab) ·
 [The same steps by hand](#the-same-steps-by-hand) ·
 [Virus scan](#virus-scan) ·
@@ -30,7 +30,7 @@ to do when something fails.
 | `masterCloudInit`, `minionCloudInit` | cloud-init file applied when each VM is created |
 | `uiPort` | Port of the VRMachine page |
 | `llmBaseUrl` | Address of Lemonade's API. Empty = try `http://localhost:13305/api/v1`, then port 8000 |
-| `llmModel` | Model the assistant uses. Empty = the first Qwen model Lemonade lists |
+| `llmModel` | Model the assistant uses, as Lemonade names it. Empty = the first model Lemonade lists |
 | `ubuntuRelease`, `saltLts` | Ubuntu image and Salt LTS line (3008 or 3006) |
 | `masterCpus`, `masterMemory`, `masterDisk`, `minion...` | VM sizes (used when a VM is created) |
 
@@ -365,7 +365,6 @@ one of four ways:
 - **An empty module**, with everything Salt needs and notes on what to write
   where.
 - **A Python file from this PC** (up to 100 KB).
-- **A draft by Qwen**, from a description in plain words.
 
 Under the editor, **Check** lets Python on the master read the module without
 running it: syntax mistakes, a missing `beacon(config)` function, a name that
@@ -386,7 +385,7 @@ and "React to this beacon in step 5" starts a reactor file for them.
 Three things to know:
 
 - A beacon module is Python that runs inside the minion, as root. Read code
-  before you register it, a draft by Qwen above all.
+  before you register it.
 - `beacon()` must return quickly, because the minion waits for it. The recipes
   cut a command off after the time you set (30 seconds at most).
 - Give a beacon an interval. Without one, Salt runs the check every second.
@@ -443,43 +442,32 @@ What to know before you rely on it:
 - It is a lab tripwire. It does not replace auditd or an intrusion detection
   system, and somebody who is root on the minion can switch it off.
 
-### The state library, and how Qwen uses it
+### The state library, and the notes on orchestration and beacons
 
 "Load from the minion" asks the minion for every state module and function it
 offers, with their arguments and documentation (`sys.state_argspec` and
 `sys.state_doc`), and keeps the answer in `vrmachine/data/state-library.json`.
 Load it again after a Salt update.
 
-**Ask Qwen** drafts a state file, map.jinja, beacon state, beacon module or
-reactor file from a description in plain words, or answers a question about
-states. The model is
-not retrained. With every request VRMachine gives it a short primer on how Salt
-files are written, plus the documentation of the state functions that fit the
-request, taken from the state library. A small model can only read a few pages
-at a time, so VRMachine picks them and shows you which ones it picked.
+The state library feeds the forms of step 3: the list of state modules, the
+functions of each, and each function's arguments and documentation. The
+Assistant tab also gets the documentation of the state functions a question
+names.
 
-**Orchestration** is taught the same way, from written notes instead of the
-state library: 13 short parts on how the orchestrate runner works (running and
+**Orchestration** has written notes of its own: 13 short parts on how the orchestrate runner works (running and
 testing, `salt.state`, `salt.function`, `salt.runner` and `salt.wheel`,
 waiting for events, order and requisites, targets, Jinja, failures, reactors,
 worked examples, common mistakes). They were written for Salt 3008 and checked
-against its source. For a draft VRMachine hands Qwen the parts every
-orchestration needs plus the ones your request touches, along with the names
-of your minions and state files; for a question, the parts that fit it. "Read
-the notes on orchestration" shows all of it, so you can learn from the same
-text.
+against its source. "Read the notes on orchestration" in step 6 shows all of
+it, and the Assistant tab gets the parts that fit a question about
+orchestration.
 
 **Beacon modules** have notes of the same kind: 13 parts on where the file
 lives and how minions get it, the functions Salt looks for, how the settings
 arrive, the events, timing, remembering between checks, switching a beacon on,
 reacting on the master, a complete example, and what to do when it does not
 work. They were checked against the Salt 3008 source and against a running
-Salt 3008.6 master and minion. For a draft Qwen also gets the empty module as
-a skeleton to fill in.
-
-A draft only lands in the editor. VRMachine warns when a draft uses a function
-the minion does not have. Read it, then Check and Dry run before you apply it:
-a local model can be wrong.
+Salt 3008.6 master and minion.
 
 ## Reports
 
@@ -544,10 +532,13 @@ ignores.
   password. Providers that only allow sign-in through a browser (OAuth) need
   an app password, if they offer one.
 
-## The assistant (Lemonade and a Qwen model)
+## The assistant (Lemonade)
 
 The Assistant tab talks to Lemonade Server on this PC through its
-OpenAI-compatible API. Start Lemonade and download a Qwen model in it first.
+OpenAI-compatible API. Start Lemonade and download a model in it first. The
+Model list shows what Lemonade has; `llmModel` in the config picks the one
+used by default. The model stores nothing: what the assistant knows about the
+lab is in `vrmachine/data/environment.json` on this PC.
 
 - **Learn the lab**: collects the Salt version, the accepted minions, their
   system facts (OS, kernel, CPUs, memory, IP addresses) and the state files,

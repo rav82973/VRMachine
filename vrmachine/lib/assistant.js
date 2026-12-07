@@ -1,6 +1,6 @@
 'use strict';
-// The VRMachine assistant: a local language model served by Lemonade (for example
-// a Qwen model) turns a plain-language request into one Salt command.
+// The VRMachine assistant: a local language model served by Lemonade turns a
+// plain-language request into one Salt command.
 //
 // "Learning the environment" means collecting facts about the lab (minions, their
 // grains, the available states) into data/environment.json. Those facts are placed
@@ -91,11 +91,11 @@ async function discover(config) {
   };
 }
 
-// The model to use: the one asked for, else the configured one, else the first Qwen model.
+// The model to use: the one asked for, else the configured one (llmModel), else the first one Lemonade lists.
 function pickModel(models, requested, configured) {
   if (requested && models.includes(requested)) return requested;
   if (configured) return configured;
-  return models.find((id) => /qwen/i.test(id)) || models[0] || '';
+  return models[0] || '';
 }
 
 // ---- learning the environment -----------------------------------------------------
@@ -220,11 +220,7 @@ function systemPrompt(profile, config) {
   ].join('\n');
 }
 
-// Qwen3 models reason out loud before answering unless asked not to; that is slow on a small PC model.
-function noThink(model) {
-  return /qwen-?3/i.test(model) ? ' /no_think' : '';
-}
-
+// Models that reason out loud put it between <think> tags; only the answer after it counts.
 function stripThinking(text) {
   return String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^[\s\S]*<\/think>/i, '').trim();
 }
@@ -279,7 +275,7 @@ function toAction(reply, profile) {
 
 async function chat(server, model, messages, maxTokens) {
   if (!server.reachable) throw fail(503, server.error);
-  if (!model) throw fail(409, 'Lemonade has no models yet. Download a Qwen model in Lemonade, then try again.');
+  if (!model) throw fail(409, 'Lemonade has no models yet. Download a model in Lemonade, then try again.');
   let data;
   try {
     data = await requestJson(server.baseUrl + '/chat/completions', {
@@ -327,7 +323,7 @@ async function ask(config, body) {
   const history = (Array.isArray(body.history) ? body.history : []).slice(-6)
     .filter((item) => item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string')
     .map((item) => ({ role: item.role, content: item.content.slice(0, 1500) }));
-  const messages = [{ role: 'system', content: systemPrompt(profile, config) + stateNotes(config, prompt) }].concat(history, [{ role: 'user', content: prompt + noThink(model) }]);
+  const messages = [{ role: 'system', content: systemPrompt(profile, config) + stateNotes(config, prompt) }].concat(history, [{ role: 'user', content: prompt }]);
   const raw = await chat(server, model, messages, 900);
   const reply = extractJson(raw);
   if (!reply) {
@@ -344,7 +340,7 @@ async function explain(config, body) {
   const output = JSON.stringify(body.result === undefined ? null : body.result).slice(0, 5000);
   const messages = [
     { role: 'system', content: 'You explain the output of a Salt command to the user in one to three plain sentences. Use only what the output says. If it shows an error or a minion that did not answer, say so. Do not use JSON or code blocks.' },
-    { role: 'user', content: `Request: ${String(body.question || '').slice(0, 1000)}\nCommand: ${String(body.command || '').slice(0, 500)}\nOutput (JSON, may be cut off): ${output}${noThink(model)}` },
+    { role: 'user', content: `Request: ${String(body.question || '').slice(0, 1000)}\nCommand: ${String(body.command || '').slice(0, 500)}\nOutput (JSON, may be cut off): ${output}` },
   ];
   return { say: stripThinking(await chat(server, model, messages, 300)), model };
 }
@@ -363,5 +359,5 @@ async function status(config) {
 
 module.exports = {
   status, learn, ask, explain, summarize, extractJson, toAction, pickModel, systemPrompt, READ_ONLY,
-  discover, chat, noThink, stripThinking, loadProfile, stateNotes,
+  discover, chat, stripThinking, loadProfile, stateNotes,
 };

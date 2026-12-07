@@ -17,7 +17,6 @@
     reactorTag: '',      // handed from the beacon step to the reactor step
     beacons: null,
     pickBeacon: '',      // the beacon to show when the beacon step is drawn next
-    askName: '',         // handed to the Ask Qwen step: the name of the file to draft
   };
 
   const CUSTOM = '+custom';    // the "write your own" entry of the beacon list; cannot be a beacon's name
@@ -1275,7 +1274,6 @@
       ['recipe', 'Let VRMachine write the Python from a recipe'],
       ['empty', 'Start with an empty module and write it myself'],
       ['file', 'Add a Python file from this PC'],
-      ['qwen', 'Ask Qwen to write it'],
     ]);
     const body = el('div', { id: 'sb-c-body' });
     const notes = el('div');
@@ -1342,29 +1340,15 @@
             class: 'btn btn-primary', type: 'button', id: 'sb-c-empty',
             onclick: () => intoEditor({ recipe: 'blank', settings: {} }, 'Write your check in beacon(), or paste your own Python over all of it. Then press "Check".'),
           }, 'Start the module')));
-      } else if (how.value === 'file') {
+      } else {
         fill(body, el('p', { class: 'hint' }, 'The file needs a beacon(config) function that returns a list of dictionaries. Its text lands in the editor; nothing is saved yet.'),
           el('div', { class: 'git-row' }, picker, el('button', { class: 'btn btn-primary', type: 'button', onclick: () => picker.click() }, 'Choose a .py file from this PC')));
-      } else {
-        fill(body, el('p', { class: 'hint' }, 'Qwen drafts the Python from your description. It gets a skeleton and the notes on beacon modules. Read the draft with care: it is code that will run on your minions.'),
-          el('div', { class: 'git-row' }, el('button', {
-            class: 'btn btn-primary', type: 'button',
-            onclick: () => {
-              try {
-                sb.askName = wanted();
-                sb.askMode = 'beaconmodule';
-                go('qwen');
-              } catch (err) {
-                note(err.message, true);
-              }
-            },
-          }, 'Describe it to Qwen')));
       }
     };
     how.addEventListener('change', drawBody);
     drawBody();
     return [
-      steps('Name the beacon and get its Python into the editor: from a recipe, from your own file, or as a draft by Qwen.',
+      steps('Name the beacon and get its Python into the editor: from a recipe, as an empty module to fill in, or from your own file.',
         '"Check" reads it on the master without running it. Change what you like.',
         `"Save and register on the minions" stores it in ${folder} on the master and hands it to every minion. Then switch it on here, and react to its events in step 5.`),
       el('div', { class: 'git-row' }, field('Name of the beacon (also the name of the .py file)', name), field('Where the Python comes from', how)),
@@ -1862,13 +1846,13 @@
     return sb.tree ? sb.tree.entries.filter((entry) => entry.state && !entry.state.startsWith('orch.')).map((entry) => entry.state) : [];
   }
 
-  // The written notes the model is given, to read in the page. only: one subject, or all of them.
+  // The written notes on orchestration and beacons, to read in the page. only: one subject, or all of them.
   async function showNotes(host, only) {
     try {
       const data = await api('/api/builder/knowledge');
       const topics = data.topics.filter((topic) => !only || topic.id === only);
       fill(host, topics.map((topic) => el('details', { class: 'sb-doc', open: topics.length === 1 },
-        el('summary', null, `${topic.title}: the notes Qwen is given (${topic.sections.length} parts)`), el('pre', { class: 'output output-file sb-notes' }, topic.text))));
+        el('summary', null, `${topic.title} (${topic.sections.length} parts)`), el('pre', { class: 'output output-file sb-notes' }, topic.text))));
     } catch (err) {
       fill(host, el('p', { class: 'sb-bad' }, err.message));
     }
@@ -1906,109 +1890,8 @@
             }
           },
         }, 'Create the orchestration file'),
-        el('button', { class: 'btn', type: 'button', onclick: () => { sb.askMode = 'orchestrate'; go('qwen'); } }, 'Ask Qwen to draft one'),
         el('button', { class: 'btn', type: 'button', onclick: () => showNotes(notes, 'orchestration') }, 'Read the notes on orchestration')),
       notes);
-  }
-
-  // ---- drafts and answers from the local model ----------------------------------------------------------------
-  async function paneQwen() {
-    const summary = sb.lib && sb.lib.summary;
-    const status = el('span', { class: 'pill pill-muted' }, 'Looking for Lemonade...');
-    const model = el('select', { id: 'sb-q-model' });
-    const mode = choice({ id: 'sb-q-mode' }, [['state', 'Draft a state file'], ['map', 'Draft a map.jinja'], ['beacon', 'Draft a beacon state'], ['beaconmodule', 'Draft a beacon module of your own (Python)'], ['reactor', 'Draft a reactor file'], ['orchestrate', 'Draft an orchestration file'], ['explain', 'Answer a question about states, orchestration or beacons']], sb.askMode || 'state');
-    sb.askMode = '';
-    const name = textInput({ id: 'sb-q-name', value: sb.askName || 'draft', placeholder: 'file name' });
-    sb.askName = '';
-    const nameField = field('File name', name);
-    const statePlaceholder = 'For example: install nginx, put salt://web/files/index.html in /var/www/html and keep the service running. Restart it when the page changes.';
-    const ask = areaInput({ id: 'sb-q-ask', rows: '4', placeholder: statePlaceholder });
-    const change = el('input', { type: 'checkbox', id: 'sb-q-change' });
-    const changeLabel = el('label', { class: 'inline check' }, change, ' Let Qwen rewrite the file that is open in the editor (otherwise its draft is added below what is there)');
-    const out = el('div', { class: 'sb-answer' });
-    const send = el('button', { class: 'btn btn-primary', type: 'button' }, 'Draft it');
-    const sync = () => {
-      nameField.hidden = !['beacon', 'beaconmodule', 'reactor', 'orchestrate'].includes(mode.value);
-      ask.placeholder = mode.value === 'orchestrate'
-        ? `For example: apply the web state on ${window.VRM.minions().join(', then on ')}, one after the other, and stop if a step fails.`
-        : mode.value === 'beaconmodule' ? 'For example: report when the file /etc/nologin appears, and again when it is gone.'
-          : mode.value === 'explain' ? 'For example: how do I wait for a minion to come back after a reboot?' : statePlaceholder;
-      changeLabel.hidden = mode.value !== 'state';
-      send.textContent = mode.value === 'explain' ? 'Ask' : 'Draft it';
-    };
-    mode.addEventListener('change', sync);
-    sync();
-    send.addEventListener('click', async () => {
-      const kind = mode.value;
-      fill(out, el('p', { class: 'hint' }, 'Qwen is working. A small local model can take a minute...'));
-      try {
-        if (kind === 'explain') {
-          const answer = await busy(send, 'Thinking...', () => api('/api/builder/explain', { question: ask.value, model: model.value }));
-          return fill(out, el('div', { class: 'sb-say' }, answer.say || 'No answer.'),
-            answer.shown.length ? el('p', { class: 'hint' }, 'Reference text Qwen was given: ' + answer.shown.join(', ')) : null);
-        }
-        let path = `/srv/salt/${sb.formula}/init.sls`;
-        if (kind === 'map') path = `/srv/salt/${sb.formula}/map.jinja`;
-        if (kind === 'beacon') path = `/srv/salt/beacons/${name.value.trim()}.sls`;
-        if (kind === 'reactor') path = `/srv/reactor/${name.value.trim()}.sls`;
-        if (kind === 'orchestrate') path = `/srv/salt/orch/${name.value.trim()}.sls`;
-        if (kind === 'beaconmodule') {
-          if (!BEACON_NAME.test(name.value.trim())) throw new Error('Name the beacon in lowercase letters, digits and underscores, starting with a letter, for example site_down.');
-          path = `/srv/salt/_beacons/${name.value.trim()}.py`;
-        }
-        if ((kind === 'state' || kind === 'map') && !sb.formula) throw new Error('Create a formula first (step 1).');
-        let before = '';
-        if (kind === 'state') {
-          path = await stateTarget();
-          if (!path) return fill(out);
-          before = editorText();
-        }
-        const mapSpec = sb.map && sb.map.spec;
-        const answer = await busy(send, 'Drafting...', () => api('/api/builder/draft', {
-          kind, prompt: ask.value, model: model.value, name: name.value.trim(), formula: sb.formula, files: sourceFiles(), minions: window.VRM.minions(), states: stateNames(),
-          mapVariable: mapSpec ? mapSpec.variable : '', mapKeys: mapSpec ? mapSpec.rows.map((row) => row.key) : [],
-          current: kind === 'state' && change.checked ? before : '',
-        }));
-        const real = before.split('\n').some((line) => line.trim() && !line.trim().startsWith('#'));
-        const text = kind === 'state' && !change.checked && real ? before.replace(/\n*$/, '\n\n') + answer.content : answer.content;
-        if (answer.content) {
-          openDraft(path, text, kind === 'beaconmodule'
-            ? 'Qwen\'s draft is in the editor. Read every line before you register it: a model can be wrong, and this code will run on your minions. "Check" finds syntax mistakes.'
-            : 'Qwen\'s draft is in the editor. Read it before you save: a model can be wrong. Then Check and Dry run.');
-        }
-        fill(out, el('div', { class: 'sb-say' }, answer.say || (answer.content ? 'Here is a draft.' : 'No draft came back.')),
-          answer.warnings.map((warning) => el('p', { class: 'sb-warn' }, warning)),
-          answer.shown.length ? el('p', { class: 'hint' }, 'Reference text Qwen was given: ' + answer.shown.join(', ')) : null);
-      } catch (err) {
-        fill(out, el('p', { class: 'sb-bad' }, err.message));
-      }
-    });
-    fill(pane(),
-      el('div', { class: 'sb-box' },
-        el('div', { class: 'panel-title' }, 'What Qwen has been taught'),
-        el('p', null, 'The model is not retrained. With every request VRMachine hands it the pages that fit: a short primer on how Salt files are written, the documentation of the state functions that match, and, for orchestration and for beacon modules of your own, the fitting parts of two sets of notes written for Salt 3008.'),
-        el('p', null, summary
-          ? `That documentation comes from the state library: ${summary.functions} functions in ${summary.modules} modules, read from ${summary.minion} (Salt ${summary.saltVersion}) on ${new Date(summary.builtAt).toLocaleString()}.`
-          : 'The state library is not loaded yet, so Qwen has only the primer. Load it for much better drafts.'),
-        el('div', { class: 'git-row' },
-          el('button', { class: 'btn btn-small', type: 'button', onclick: buildLibrary }, summary ? 'Read the library from the minion again' : 'Load the state library from the minion'),
-          el('button', { class: 'btn btn-small', type: 'button', onclick: () => showNotes(out) }, 'Read the notes Qwen is given'))),
-      el('div', { class: 'git-row' }, status, el('label', { class: 'inline' }, 'Model', model)),
-      el('div', { class: 'git-row' }, field('What do you want', mode), nameField),
-      field('Describe it in plain words', ask), changeLabel,
-      el('div', { class: 'git-row' }, send, el('span', { class: 'hint' }, 'A draft only lands in the editor. Nothing is saved or applied until you press the buttons yourself.')),
-      out);
-    try {
-      const data = await api('/api/assistant/status');
-      status.className = 'pill ' + (data.reachable ? 'pill-ok' : 'pill-bad');
-      status.textContent = data.reachable ? `Lemonade at ${data.baseUrl.replace(/^https?:\/\//, '')}` : 'Lemonade is not running';
-      fill(model, data.models.map((id) => el('option', { value: id }, id)));
-      if (data.models.includes(data.model)) model.value = data.model;
-      if (!data.reachable) fill(out, el('p', { class: 'sb-warn' }, data.error));
-    } catch (err) {
-      status.className = 'pill pill-bad';
-      status.textContent = err.message;
-    }
   }
 
   // ---- steps ---------------------------------------------------------------------------------------------
@@ -2022,7 +1905,7 @@
     else if (sb.step === 'beacon') { paneBeacon(); if (!sb.beacons) loadBeacons(true); }
     else if (sb.step === 'reactor') paneReactor();
     else if (sb.step === 'orch') paneOrch();
-    else paneQwen();
+    else paneFolders();
   }
 
   function go(step) {

@@ -24,7 +24,6 @@ const gitStates = require('./lib/gitstates');
 const assistant = require('./lib/assistant');
 const builder = require('./lib/statebuilder');
 const stateLibrary = require('./lib/statelibrary');
-const stateAssistant = require('./lib/stateassistant');
 const minions = require('./lib/minions');
 const knowledge = require('./lib/saltknowledge');
 const beaconModule = require('./lib/beaconmodule');
@@ -673,8 +672,6 @@ function createApp(options) {
     'POST /api/builder/check': (body) => builderCheck(body),
     'POST /api/builder/orchestrate': (body) => builderOrchestrate(body),
     'GET /api/builder/knowledge': () => ({ topics: knowledge.topicList().map((topic) => Object.assign({ text: knowledge.fullText(topic.id) }, topic)) }),
-    'POST /api/builder/draft': (body) => stateAssistant.draft(config, body),
-    'POST /api/builder/explain': (body) => stateAssistant.explain(config, body),
 
     // ---- reports and plugins ----
     'GET /api/reports': (body, query) => Object.assign(
