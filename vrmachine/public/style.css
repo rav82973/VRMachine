@@ -506,3 +506,6 @@ textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px
 .sb-harden-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .sb-harden label { flex: none; }
 .sb-harden .hint { flex: none; }
+
+.sb-usecase { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
+.sb-usecase details ul { margin: 4px 0 0 18px; font-size: 12px; }

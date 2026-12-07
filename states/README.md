@@ -14,6 +14,16 @@ VRMachine from a Git clone of the repository it is committed and pushed.
 | `/srv/salt/orch/deploy.sls` | `states/orch/deploy.sls` |
 | `/srv/pillar/app.sls` | `states/_pillar/app.sls` |
 | `/srv/reactor/restart.sls` | `states/_reactor/restart.sls` |
+| `/srv/salt/_beacons/mine.py` | `states/_beacons/mine.py` |
+
+## Sample use cases
+
+| Use case | What it shows | Start here |
+|---|---|---|
+| **Custom Event App** | A custom beacon sends a custom event, and a reactor runs `fix.sh` from the state files on the minion that sent it. With a state file, a map.jinja, the beacon module and the reactor file. | [custom_event_app/README.md](custom_event_app/README.md) |
+
+Step 1 of the State Builder puts a sample use case on the master in one
+click ("Sample use cases").
 
 Read a file before you commit it: a state can hold passwords or keys, and
 those do not belong in a repository.

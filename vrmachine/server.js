@@ -30,6 +30,7 @@ const beaconModule = require('./lib/beaconmodule');
 const appStates = require('./lib/appstates');
 const hardening = require('./lib/hardening');
 const localStates = require('./lib/localstates');
+const useCases = require('./lib/usecases');
 const historyLog = require('./lib/history');
 const pluginHost = require('./lib/plugins');
 
@@ -641,6 +642,13 @@ function createApp(options) {
       const target = await targetFor(config.masterVm);
       const made = await builder.scaffold(ssh, target, body);
       return Object.assign(await builder.tree(ssh, target), { formula: made.formula });
+    },
+    // Sample use cases from the kit's states folder: list them, or put one on the master.
+    'GET /api/builder/usecases': () => ({ useCases: useCases.list(options.statesDir || path.join(__dirname, '..', 'states')) }),
+    'POST /api/builder/usecase': async (body) => {
+      const target = await targetFor(config.masterVm);
+      const made = await useCases.install(ssh, target, options.statesDir || path.join(__dirname, '..', 'states'), body.id, { connect: body.connect !== false });
+      return Object.assign(made, { tree: await builder.tree(ssh, target) });
     },
     'GET /api/builder/file': async (body, query) => builder.readFile(ssh, await targetFor(config.masterVm), String(query.get('path') || '')),
     // Keep a copy of the editor's file in the kit's "states" folder and commit it there (Git-Save).
