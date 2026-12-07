@@ -149,7 +149,7 @@ function startFakeLlm() {
     req.on('end', () => {
       res.setHeader('Content-Type', 'application/json');
       if (req.url === '/api/v1/models') {
-        res.end(JSON.stringify({ object: 'list', data: [{ id: 'Llama-3.2-1B-Instruct-Hybrid' }, { id: 'Qwen3-4B-GGUF' }] }));
+        res.end(JSON.stringify({ object: 'list', data: [{ id: 'Llama-3.2-1B-Instruct-Hybrid' }, { id: 'Phi-3.5-Mini-Instruct-GGUF' }] }));
       } else if (req.url === '/api/v1/chat/completions') {
         llmRequests.push(JSON.parse(body));
         res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: llmAnswer } }] }));
@@ -533,11 +533,11 @@ test('git: a failure from the repository is passed on with the current status', 
 });
 
 // ---- assistant -----------------------------------------------------------------------------------
-test('assistant: finds Lemonade, prefers a Qwen model, and learns the lab', async () => {
+test('assistant: finds Lemonade, takes the first model it lists, and learns the lab', async () => {
   let res = await api('/api/assistant/status');
   assert.equal(res.data.reachable, true);
-  assert.deepEqual(res.data.models, ['Llama-3.2-1B-Instruct-Hybrid', 'Qwen3-4B-GGUF']);
-  assert.equal(res.data.model, 'Qwen3-4B-GGUF');
+  assert.deepEqual(res.data.models, ['Llama-3.2-1B-Instruct-Hybrid', 'Phi-3.5-Mini-Instruct-GGUF']);
+  assert.equal(res.data.model, 'Llama-3.2-1B-Instruct-Hybrid');
   assert.equal(res.data.profile, null);
 
   res = await api('/api/assistant/learn', { method: 'POST', body: {} });
@@ -560,7 +560,7 @@ test('assistant: a request becomes a checked Salt command', async () => {
   assert.equal(res.data.say, 'Checking disk usage.');
   assert.deepEqual(res.data.action, { type: 'run', target: 'salt-minion', fun: 'disk.usage', args: [], command: "salt --out=json --static --timeout=30 -- 'salt-minion' 'disk.usage'", readOnly: true });
   const sent = llmRequests[0];
-  assert.equal(sent.model, 'Qwen3-4B-GGUF');
+  assert.equal(sent.model, 'Llama-3.2-1B-Instruct-Hybrid');
   assert.deepEqual(sent.messages.map((message) => message.role), ['system', 'user', 'user']);
   assert.match(sent.messages[0].content, /States you may apply: labtest, webserver/);
   assert.match(sent.messages[0].content, /salt-minion: Ubuntu 24\.04/);
@@ -619,8 +619,9 @@ test('assistant: explains a result, and says so when Lemonade is not running', a
 test('assistant helpers: JSON extraction and model choice', () => {
   assert.deepEqual(assistant.extractJson('thinking...</think> {"action": "none", "say": "hi"} trailing'), { action: 'none', say: 'hi' });
   assert.equal(assistant.extractJson('no json here'), null);
-  assert.equal(assistant.pickModel(['a', 'Qwen2.5-7B'], '', ''), 'Qwen2.5-7B');
-  assert.equal(assistant.pickModel(['a', 'Qwen2.5-7B'], 'a', ''), 'a');
+  assert.equal(assistant.pickModel(['a', 'b'], '', ''), 'a');
+  assert.equal(assistant.pickModel(['a', 'b'], 'b', ''), 'b');
+  assert.equal(assistant.pickModel(['a', 'b'], '', 'configured-model'), 'configured-model');
   assert.equal(assistant.pickModel(['a'], 'missing', 'configured-model'), 'configured-model');
   assert.equal(assistant.pickModel([], '', ''), '');
 });
