@@ -352,6 +352,22 @@ you do not want and press "Add the ticked rules to the file".
   file it wrote on the minion; for an SSH or kernel rule, restart the VM or
   reload the service afterwards.
 
+### Sample use cases
+
+Step 1 has a box "Sample use cases". Each one is a complete, working set of
+files from the kit's `states` folder. "Put ... on the master" copies them to
+their places under `/srv/salt` and `/srv/reactor`, overwriting files of the
+same name there, and opens the main state file. With the box ticked it also
+adds the use case's event to `/etc/salt/master.d/reactor.conf` and restarts
+salt-master; an event that is already connected is left alone. Nothing is
+applied to a minion.
+
+| Use case | Files | Event | Then |
+|---|---|---|---|
+| Custom Event App | `custom_event_app/init.sls`, `map.jinja`, `beacon.sls`, `files/scripts/fix.sh`, `files/config/settings.env.jinja`, `_beacons/custom_event_app.py`, `/srv/reactor/custom_event_app.sls` | `salt/beacon/*/custom_event_app/broken` | Apply `custom_event_app`, then `echo down > /opt/custom-event-app/app.status` on the minion |
+
+See `states/custom_event_app/README.md` for what each file does.
+
 ### A beacon of your own (CUSTOM)
 
 When none of Salt's beacons fits, write your own. Pick **CUSTOM** in the

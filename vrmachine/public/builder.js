@@ -647,6 +647,41 @@
         },
       }, 'Create the base folders only'));
 
+    // Sample use cases that come with the kit: all their files go to the master in one step.
+    const samples = el('div', { class: 'sb-box', id: 'sb-usecases' }, el('div', { class: 'panel-title' }, 'Sample use cases'),
+      el('p', { class: 'hint' }, 'Looking in the kit\'s states folder...'));
+    api('/api/builder/usecases').then((data) => {
+      fill(samples, el('div', { class: 'panel-title' }, 'Sample use cases'),
+        el('p', { class: 'hint' }, 'Complete, working sets of files from the kit\'s states folder. Putting one on the master overwrites its files there with the kit\'s copies; nothing is applied to a minion.'),
+        data.useCases.map((item) => {
+          const connect = el('input', { type: 'checkbox', checked: '', id: `sb-usecase-connect-${item.id}` });
+          return el('div', { class: 'sb-usecase' },
+            el('div', null, el('strong', null, item.label), el('span', { class: 'hint' }, ' ' + item.about)),
+            el('details', null, el('summary', null, `Its ${item.files.length} files`), el('ul', { class: 'mono' }, item.files.map((file) => el('li', null, file)))),
+            item.reactor ? el('label', { class: 'sb-harden-toggle' }, connect, el('span', null, 'Also connect the event ', code(item.reactor), ' to its reactor file (restarts salt-master)')) : null,
+            el('div', { class: 'git-row' }, el('button', {
+              class: 'btn btn-primary', type: 'button', id: `sb-usecase-${item.id}`, disabled: item.available ? null : '',
+              onclick: async (event) => {
+                try {
+                  const made = await busy(event.target, 'Copying...', () => api('/api/builder/usecase', { id: item.id, connect: connect.checked }));
+                  sb.tree = made.tree;
+                  await loadTree();
+                  sb.formula = made.state;
+                  if ($('#sb-formula')) $('#sb-formula').value = made.state;
+                  await loadMap();
+                  await openFile(made.open);
+                  note(`${made.label}: ${made.written.length} files are on the master.` +
+                    (made.connected ? (made.restarted ? ' The event is connected to its reactor file and salt-master was restarted.' : ' The event was already connected to its reactor file.')
+                      : ' The event is not connected yet: do that in step 5 (Reactor).') + ' Next: ' + made.next);
+                } catch (err) {
+                  note(err.message, true);
+                }
+              },
+            }, `Put ${item.label} on the master`),
+            item.available ? null : el('span', { class: 'sb-bad' }, 'Its files are missing from the kit\'s states folder.')));
+        }));
+    }).catch((err) => fill(samples, el('div', { class: 'panel-title' }, 'Sample use cases'), el('p', { class: 'sb-bad' }, err.message)));
+
     // Add a source file: from this PC, or empty.
     const folders = tree.entries.filter((entry) => entry.type === 'dir').map((entry) => entry.path)
       .concat(tree.roots.filter((root) => root.exists).map((root) => root.path));
@@ -708,7 +743,7 @@
     }
     fill(pane(),
       steps('Create a formula: one folder per thing you manage, such as "web".', 'Put its source files (HTML pages, scripts, configuration) into files/ or templates/.', 'Click a file to open it in the editor on the right.'),
-      layout, create, add,
+      layout, create, add, samples,
       el('div', { class: 'panel-title sb-gap' }, 'On the master now ', el('button', { class: 'btn btn-small', type: 'button', onclick: loadTree }, 'Reload')),
       el('div', { class: 'sb-tree' }, rows),
       el('p', { class: 'hint' }, 'If /srv/salt is connected to Git (Git tab), every file you save here shows up there as a change to commit.'));
