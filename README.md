@@ -19,9 +19,7 @@ passes between the machines, and set up monitoring that acts by itself.
 
 Nine recordings, made on a test lab. The names and addresses in them are
 examples. The waiting has been cut out, so Salt looks faster here than it is.
-Each recording is also in the repository as an MP4 file. They were made
-before map.jinja moved ahead of the States step, so States is step 2 in them
-and step 3 in VRMachine now.
+Each recording is also in the repository as an MP4 file.
 
 ### 1. A master and a minion, talking
 
@@ -47,7 +45,7 @@ installed, a folder created and a file written.
 
 ![Recording: the Apps list is opened, nginx is picked from it, and its states are saved and checked](docs/images/vrmachine-apps.gif)
 
-In the State Builder a new formula called `web` gets its folders. In step 2
+In the State Builder a new formula called `web` gets its folders. In step 3
 the Apps list opens and shows what it offers: nginx, Apache, MySQL,
 PostgreSQL and Redis. Picking nginx puts three states into the editor. The file is saved
 on the master, and "Check" lets the minion read it without running it: "No
@@ -60,7 +58,7 @@ YAML as it is written.
 
 ![Recording: pkg is picked from the list of state modules, pkg.installed from its functions, unzip is typed as the package name, and the state appears in the editor](docs/images/vrmachine-build-state.gif)
 
-A state can also be built from scratch. In step 2 of the State Builder, for a
+A state can also be built from scratch. In step 3 of the State Builder, for a
 new formula called `tools`, a click into "State module" opens the list of
 every state module the minion offers. Typing `pk` narrows it to five, and
 `pkg` is picked. The function list shows what `pkg` can do, and
@@ -76,7 +74,7 @@ unzip_package:
 ```
 
 The state library was loaded before the recording started; the first time,
-"Load it from the minion" in step 2 does that.
+"Load it from the minion" in step 3 does that.
 ([MP4](docs/images/vrmachine-build-state.mp4))
 
 ### 5. Hardening Ubuntu with ten ready-made rules
@@ -138,7 +136,7 @@ failed state and the two findings.
 
 The longest recording goes through the State Builder from start to end, at a
 pace that leaves time to read. After a `test.ping` on the event bus, a new
-formula called `demo` gets its folders. In step 2 the Apps list adds Apache's
+formula called `demo` gets its folders. In step 3 the Apps list adds Apache's
 three states to the editor, and "Clear" empties it again. Ticking "Harden"
 lists the ten hardening rules, and "Add the ticked rules to the file" writes
 all ten, sixteen states, as colored YAML.
