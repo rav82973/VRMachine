@@ -14,7 +14,7 @@ const DEFAULTS = {
   uiPort: 8650,
   sshPort: 22,
   llmBaseUrl: '', // empty = find Lemonade on its usual ports
-  llmModel: '', // empty = the first Qwen model Lemonade lists
+  llmModel: '', // empty = the first model Lemonade lists
 };
 
 const VM_NAME = /^[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/;

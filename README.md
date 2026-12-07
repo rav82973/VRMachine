@@ -736,8 +736,11 @@ When a state goes wrong, the repository shows what the file said before.
 
 The **Assistant** tab lets you ask in plain language, for example "how much
 disk space is left on the minion?" or "do a dry run of the web state". It uses
-a Qwen model that runs on your own PC through Lemonade Server, so with the
-default settings nothing about your lab is sent to an online AI service.
+a language model that runs on your own PC through Lemonade Server, so with the
+default settings nothing about your lab is sent to an online AI service. What
+the assistant knows about the lab is kept in a local file,
+`vrmachine/data/environment.json`, and handed to the model with each request;
+the model itself stores nothing.
 
 The assistant is deliberately kept on a short lead. The model only names a
 function, a target and arguments. VRMachine builds the one Salt command from
@@ -746,10 +749,6 @@ and sorts the command into "only reads" or "changes something". A command that
 only reads may run at once. Anything that changes a minion waits until you
 press "Run this change". The raw output is always shown next to the model's
 summary, because small local models make mistakes.
-
-The same model can also draft a state, a beacon or an orchestration file in
-the State Builder. The draft lands in the editor, where you check it and try
-it with a dry run like any other file.
 
 ## What this gives you against AI-related security threats
 
@@ -818,7 +817,7 @@ are at [saltproject.io](https://saltproject.io).
 You need Windows 11 Pro, because the lab uses Hyper-V, with virtualization
 switched on in the PC's firmware. The two virtual machines need about 4 GB of
 free memory and up to 25 GB of disk. The assistant is optional; it needs
-Lemonade Server with a Qwen model.
+Lemonade Server with a model downloaded in it.
 
 **1. Get the files.** Clone this repository with Git, or download it as a zip
 file (the green "Code" button on GitHub, then "Download ZIP") and extract it.
