@@ -824,6 +824,10 @@
       const chosen = select.value || data.model;
       fill(select, data.models.map((id) => el('option', { value: id }, id)));
       if (data.models.includes(chosen)) select.value = chosen;
+      if (data.configuredMissing) {
+        pill.className = 'pill pill-warn';
+        pill.textContent = `Lemonade has no model "${data.configured}" (llmModel in vrmachine.config.json): download it in Lemonade, or pick one here`;
+      }
       renderProfile(data.profile);
       if (!ai.loaded) {
         ai.loaded = true;

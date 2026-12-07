@@ -91,10 +91,18 @@ async function discover(config) {
   };
 }
 
+// A model by the name it was given in the config. Lemonade lists the models you added
+// yourself with a "user." prefix, and case does not matter.
+function findModel(models, name) {
+  const wanted = String(name || '').toLowerCase();
+  if (!wanted) return '';
+  return models.find((id) => id.toLowerCase() === wanted) || models.find((id) => id.toLowerCase() === 'user.' + wanted) || '';
+}
+
 // The model to use: the one asked for, else the configured one (llmModel), else the first one Lemonade lists.
 function pickModel(models, requested, configured) {
   if (requested && models.includes(requested)) return requested;
-  if (configured) return configured;
+  if (configured) return findModel(models, configured) || configured;
   return models[0] || '';
 }
 
@@ -353,11 +361,14 @@ async function status(config) {
     error: server.error,
     models: server.models,
     model: pickModel(server.models, '', config.llmModel),
+    configured: config.llmModel || '',
+    // llmModel names a model Lemonade does not have: say so, rather than fail on the first question
+    configuredMissing: !!config.llmModel && server.reachable && !findModel(server.models, config.llmModel),
     profile: summarize(loadProfile(config)),
   };
 }
 
 module.exports = {
-  status, learn, ask, explain, summarize, extractJson, toAction, pickModel, systemPrompt, READ_ONLY,
+  status, learn, ask, explain, summarize, extractJson, toAction, pickModel, findModel, systemPrompt, READ_ONLY,
   discover, chat, stripThinking, loadProfile, stateNotes,
 };
