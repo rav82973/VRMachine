@@ -105,6 +105,56 @@ test('adding a state keeps the file, refuses a repeated ID and imports map.jinja
   assert.equal(plain.content, 'tree:\n  pkg.installed: []\n');    // no map value used, so no import line
 });
 
+test('"Use map.jinja" adds the import line once, and unticking takes it out unless its values are used', () => {
+  const map = { from: 'labtest/map.jinja', variable: 'labtest' };
+  const used = builder.useMap('# my states\n\na:\n  pkg.installed: []\n', map);
+  assert.equal(used.added, true);
+  assert.ok(used.content.startsWith('{% from "labtest/map.jinja" import labtest with context %}\n\n# my states\n'));
+  assert.equal(builder.useMap(used.content, map).added, false);
+  assert.equal(builder.useMap('', map).content, '{% from "labtest/map.jinja" import labtest with context %}\n');
+  assert.deepEqual(builder.dropMap(used.content, map), { content: '# my states\n\na:\n  pkg.installed: []\n', removed: true, inUse: false });
+  const withValue = builder.addState(used.content, { id: 'x', fun: 'pkg.installed', args: [{ name: 'name', value: '{{ labtest.package }}' }], map });
+  assert.equal(withValue.content.split('import labtest with context').length - 1, 1);
+  assert.deepEqual(builder.dropMap(withValue.content, map), { content: withValue.content, removed: false, inUse: true });
+  assert.equal(builder.dropMap('a: b\n', map).removed, false);
+  // a map in another formula's folder, or deeper, is imported by its path
+  const deeper = builder.addState('', { id: 'y', fun: 'pkg.installed', args: [{ name: 'name', value: '{{ web.package }}' }], map: { from: 'apps/web/map.jinja', variable: 'web' } });
+  assert.ok(deeper.content.startsWith('{% from "apps/web/map.jinja" import web with context %}\n\ny:\n'));
+  assert.throws(() => builder.useMap('', { from: '../etc/map.jinja', variable: 'x' }), /cannot be imported/);
+  assert.throws(() => builder.useMap('', { from: 'web/init.sls', variable: 'x' }), /cannot be imported/);
+  assert.throws(() => builder.useMap('', { from: 'web/map.jinja', variable: 'x) }}' }), /not usable/);
+  assert.throws(() => builder.addState('', { id: 'z', fun: 'pkg.installed', args: [], map: { formula: 'web', variable: '.*' } }), /not usable/);
+});
+
+test('a map.jinja that was not made here still gives its variable and value names', () => {
+  const made = builder.renderMap({ formula: 'web', variable: 'web', families: ['Debian'], default: 'Debian', rows: [{ key: 'package', values: { Debian: 'nginx' } }, { key: 'service', values: { Debian: 'nginx' } }] });
+  assert.deepEqual(builder.mapInfo('/srv/salt/web/map.jinja', made).keys, ['package', 'service']);
+  assert.equal(builder.mapInfo('/srv/salt/web/map.jinja', made).madeHere, true);
+  const other = "{% import_yaml 'mysql/defaults.yaml' as defaults %}\n{% set os_map = salt['grains.filter_by']({'Debian': {'server': 'mysql-server', 'port': 3306, 'enabled': True, 'config': {'bind': '0.0.0.0'}}}) %}\n{% set mysql = salt['pillar.get']('mysql', default=os_map, merge=True) %}\n";
+  assert.deepEqual(builder.mapInfo('/srv/salt/db/mysql/map.jinja', other), { path: '/srv/salt/db/mysql/map.jinja', from: 'db/mysql/map.jinja', variable: 'mysql', keys: ['server', 'port', 'enabled', 'bind'], madeHere: false, spec: null });
+  assert.equal(builder.mapInfo('/srv/salt/x/map.jinja', '{% set first = 1 %}{% set last = {} %}').variable, 'last');
+  assert.equal(builder.mapInfo('/srv/salt/x/map.jinja', 'no jinja here').variable, '');
+  assert.throws(() => builder.mapInfo('/srv/salt/web/init.sls', ''), /map\.jinja under/);
+  assert.throws(() => builder.mapInfo('/srv/pillar/web/map.jinja', ''), /map\.jinja under/);
+  assert.throws(() => builder.mapInfo('/srv/salt/../etc/map.jinja', ''));
+});
+
+test('a beacon takes more arguments, and the saved beacon files say what they switch on', () => {
+  const text = builder.renderBeacon({ beacon: 'service', name: 'web', settings: { services: 'nginx', interval: '10', extra: [
+    { name: 'disable_during_state_run', value: 'True', type: 'bool' }, { name: 'tags', value: 'web\nfront', type: 'list' }, { name: '', value: 'ignored' }] } });
+  assert.ok(text.includes('    - disable_during_state_run: True\n    - tags:\n      - web\n      - front\n    - interval: 10\n'));
+  assert.throws(() => builder.renderBeacon({ beacon: 'service', settings: { services: 'nginx', extra: [{ name: 'services', value: 'x' }] } }), /already set/);
+  assert.throws(() => builder.renderBeacon({ beacon: 'service', settings: { services: 'nginx', interval: '5', extra: [{ name: 'interval', value: '9' }] } }), /already set/);
+  assert.throws(() => builder.renderBeacon({ beacon: 'service', settings: { services: 'nginx', extra: [{ name: 'a', value: '1' }, { name: 'a', value: '2' }] } }), /already set/);
+  assert.throws(() => builder.renderBeacon({ beacon: 'service', settings: { services: 'nginx', extra: [{ name: 'require', value: 'x' }] } }), /requisite/);
+  assert.throws(() => builder.renderBeacon({ beacon: 'service', settings: { services: 'nginx', extra: [{ name: 'two words', value: 'x' }] } }), /not a valid argument name/);
+  // the interval alone was enough before; an extra argument is enough too
+  assert.ok(builder.renderBeacon({ beacon: 'status', settings: { extra: [{ name: 'time', value: 'all', type: 'list' }] } }).includes('    - time:\n      - all\n'));
+  assert.deepEqual(builder.beaconsIn(text), [{ name: 'service', interval: 10, how: 'present' }]);
+  assert.deepEqual(builder.beaconsIn('off:\n  beacon.absent:\n    - name: load\n'), [{ name: 'load', interval: null, how: 'absent' }]);
+  assert.deepEqual(builder.beaconsIn('a:\n  pkg.installed:\n    - name: nginx\n'), []);
+});
+
 test('map.jinja can be read back into the form', () => {
   const spec = { formula: 'web', variable: 'web', families: ['Debian', 'RedHat'], default: 'Debian', rows: [{ key: 'package', values: { Debian: 'nginx', RedHat: 'nginx-core' } }] };
   const text = builder.renderMap(spec);
@@ -214,6 +264,9 @@ function fakeMaster() {
     if (command.startsWith('if [ -f ')) {    // read a file
       const file = quoted(command)[0];
       return master.files.has(file) ? reply(master.files.get(file)) : reply('', 3);
+    }
+    if (command.startsWith('for f in /srv/salt/beacons/*.sls')) {    // the beacon state files, each one after a marker
+      return reply([...master.files].filter(([file]) => /^\/srv\/salt\/beacons\/[^/]+\.sls$/.test(file)).map(([file, text]) => `\x1e${file}\x1f${text}`).join(''));
     }
     if (command.startsWith('for f in ')) return reply(quoted(command).filter((file) => !master.files.has(file)).join('\n'));
     if (command.startsWith('umask 022\ncat > ')) {    // reactor.conf, then a restart of salt-master
@@ -343,10 +396,26 @@ test('map.jinja, beacon and reactor files get their paths, and a state file can 
   await call('/api/builder/file', { path: reply.data.path, content: reply.data.content });
   reply = await call('/api/builder/map?formula=web');
   assert.equal(reply.data.spec.rows[0].values.Debian, 'nginx');
+  reply = await call('/api/builder/map?path=' + encodeURIComponent('/srv/salt/web/map.jinja'));
+  assert.deepEqual([reply.data.from, reply.data.variable, reply.data.keys], ['web/map.jinja', 'web', ['package']]);
+  assert.equal((await call('/api/builder/map?path=' + encodeURIComponent('/srv/salt/web/init.sls'))).status, 400);
+  assert.equal((await call('/api/builder/map?path=' + encodeURIComponent('/srv/salt/nope/map.jinja'))).status, 404);
+  reply = await call('/api/builder/render', { kind: 'usemap', current: 'a:\n  pkg.installed: []\n', spec: { from: 'web/map.jinja', variable: 'web' } });
+  assert.equal(reply.data.content, '{% from "web/map.jinja" import web with context %}\n\na:\n  pkg.installed: []\n');
+  reply = await call('/api/builder/render', { kind: 'dropmap', current: reply.data.content, spec: { from: 'web/map.jinja', variable: 'web' } });
+  assert.equal(reply.data.content, 'a:\n  pkg.installed: []\n');
+  assert.equal((await call('/api/builder/render', { kind: 'usemap', current: '', spec: { from: '/etc/map.jinja', variable: 'web' } })).status, 400);
 
   reply = await call('/api/builder/render', { kind: 'beacon', spec: { beacon: 'service', name: 'web_service', settings: { services: 'nginx' } } });
   assert.equal(reply.data.path, '/srv/salt/beacons/web_service.sls');
   assert.equal(reply.data.tag, 'salt/beacon/*/service/*');
+  reply = await call('/api/builder/saved-beacons');
+  assert.deepEqual(reply.data.files, []);
+  const made = await call('/api/builder/render', { kind: 'beacon', spec: { beacon: 'service', name: 'web_service', settings: { services: 'nginx', interval: '30' } } });
+  await call('/api/builder/file', { path: made.data.path, content: made.data.content });
+  master.files.set('/srv/salt/beacons/.hidden.sls', 'x');
+  reply = await call('/api/builder/saved-beacons');
+  assert.deepEqual(reply.data.files, [{ path: '/srv/salt/beacons/web_service.sls', state: 'beacons.web_service', beacons: [{ name: 'service', interval: 30, how: 'present' }], madeHere: true }]);
   reply = await call('/api/builder/beacons');
   assert.deepEqual(reply.data.available, ['diskusage', 'service', 'status']);
   assert.deepEqual(Object.keys(reply.data.active), ['diskusage']);

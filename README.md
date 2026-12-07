@@ -19,7 +19,9 @@ passes between the machines, and set up monitoring that acts by itself.
 
 Nine recordings, made on a test lab. The names and addresses in them are
 examples. The waiting has been cut out, so Salt looks faster here than it is.
-Each recording is also in the repository as an MP4 file.
+Each recording is also in the repository as an MP4 file. They were made
+before map.jinja moved ahead of the States step, so States is step 2 in them
+and step 3 in VRMachine now.
 
 ### 1. A master and a minion, talking
 
@@ -320,9 +322,38 @@ states/_reactor/restart.sls    a reactor file
 The builder also takes care of where files belong on the master. A formula,
 which is one folder per thing you manage, gets its folders for states, source
 files and templates when you create it, and every source file is listed with
-the `salt://` address that a state uses for it. A further step builds a
-`map.jinja` file, which lets one state pick the right package or service name
-for each operating system.
+the `salt://` address that a state uses for it. The steps run in the order you
+need them: 1 folders and files, 2 map.jinja, 3 states, 4 beacons, 5 reactor,
+6 orchestration.
+
+### map.jinja: one state for every operating system
+
+A package or a service is not called the same everywhere: Apache is `apache2`
+on Ubuntu and `httpd` on Red Hat. Step 2 of the State Builder writes a
+`map.jinja` file with a table of such values, one column per operating system
+family, and Salt picks the right column on each minion.
+
+In step 3, tick **Use map.jinja** and pick one of the map.jinja files on the
+master from the list. Its import line goes to the top of the state file, and
+its values appear as buttons: click into an argument, click
+`{{ web.package }}`, and the value is in place. Any map.jinja under
+`/srv/salt` can be picked, also one of another formula or one that was not
+made in VRMachine. Untick the box and the import line goes again, unless the
+file still uses the map's values.
+
+```yaml
+{% from "web/map.jinja" import web with context %}
+
+web_package:
+  pkg.installed:
+    - name: {{ web.package }}
+
+web_service:
+  service.running:
+    - name: {{ web.service }}
+    - require:
+      - pkg: web_package
+```
 
 ### Ready-made apps
 
@@ -452,6 +483,15 @@ beacon_nginx_watch:
           onchangeonly: True
     - interval: 10
 ```
+
+The form asks for the settings each beacon needs. **Add another argument**
+adds any other setting from the beacon's documentation, such as
+`disable_during_state_run: True`, as one more line of the list, with the same
+value types as a state argument: text, number, True / False, a list or YAML.
+Below the form, **Beacon states saved on the master** lists every file in
+`/srv/salt/beacons`, the beacon it switches on, how often it checks and whether
+it is switched on on the minion. **Open** puts one back in the editor, to
+change it, dry-run it or apply it again.
 
 Step 5 writes the reactor file, connects the event tag to it and restarts the
 master so the rule takes effect. This reactor starts nginx on the minion that
