@@ -621,6 +621,24 @@ a reactor can answer its events. One caution: a beacon module runs as root on
 every minion, and the check finds mistakes, not bad intentions. Read what you
 register.
 
+### A complete example: the Custom Event App
+
+The repository's `states` folder holds a sample use case that puts all of
+this together: an app that repairs itself. A custom beacon watches the app's
+status file and sends the event `salt/beacon/<minion id>/custom_event_app/broken`
+when it stops saying "ok". A reactor on the master answers by running
+`fix.sh`, a script kept with the state files under
+`custom_event_app/files/scripts/`, on the minion that sent the event. A
+map.jinja holds the paths and the timing.
+
+In step 1 of the State Builder, "Sample use cases" copies its seven files to
+the master and connects the event to the reactor file. Apply the state
+`custom_event_app` to a minion, break the app with
+`echo down > /opt/custom-event-app/app.status`, and watch the event bus: the
+"broken" event, the script the reactor sent, and "recovered" a few seconds
+later. [states/custom_event_app/README.md](states/custom_event_app/README.md)
+describes every file and how to make it your own.
+
 ### Reports: what happened in the lab
 
 The event bus shows what is happening now. The **Reports** tab shows what has
