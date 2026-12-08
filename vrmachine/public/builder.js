@@ -214,13 +214,18 @@
   function refreshEditor() {
     const file = sb.file;
     const state = file ? stateName(file.path) : '';
-    let label = 'No file open';
+    let label = 'No file open. Type a folder and file name above to start a new one.';
     if (file) {
-      label = file.path;
-      if (file.saved === null) label += file.replaces ? '   (replaces the file on the master when saved)' : '   (new - not saved yet)';
-      else if (editorText() !== file.saved) label += '   (changed - not saved yet)';
+      if (file.saved === null) label = file.replaces ? 'replaces the file on the master when saved' : 'new - not saved yet';
+      else label = editorText() !== file.saved ? 'changed - not saved yet' : 'saved on the master';
     }
     $('#sb-path').textContent = label;
+    // The path: its root is fixed, the folders and the file name can be typed.
+    const root = pathRoot(file);
+    $('#sb-root').textContent = root + '/';
+    const rest = $('#sb-rest');
+    if (document.activeElement !== rest) rest.value = file ? file.path.slice(root.length + 1) : '';
+    $('#sb-rest-set').hidden = !pathEdited();
     const orch = isOrchestration(file);
     const module = beaconModuleName(file);
     $('#sb-url').textContent = !file ? '' : module ? `your own beacon "${module}": ${saltUrl(file.path)}`
@@ -330,6 +335,54 @@
   function mayLeave(path) {
     if (!sb.file || sb.file.path === path || !isDirty()) return true;
     return window.confirm(`${sb.file.path} has changes that are not saved. Leave them behind?`);
+  }
+
+  // ---- the path of the file in the editor ----------------------------------------------------------
+  // Files are kept under /srv/salt; a pillar or reactor file keeps its own root.
+  const PATH_ROOTS = ['/srv/salt', '/srv/pillar', '/srv/reactor'];
+  const PATH_PART = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,79}$/;
+
+  function pathRoot(file) {
+    return (file && PATH_ROOTS.find((root) => file.path.startsWith(root + '/'))) || '/srv/salt';
+  }
+
+  function typedPath() {
+    return pathRoot(sb.file) + '/' + $('#sb-rest').value.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  }
+
+  function pathEdited() {
+    const typed = $('#sb-rest').value.trim();
+    return !!typed && typedPath() !== (sb.file ? sb.file.path : '');
+  }
+
+  // Take the typed folders and file name as the file's path. The text in the editor stays;
+  // nothing changes on the master until "Save to the master".
+  function usePath() {
+    if (!pathEdited()) return refreshEditor();
+    const root = pathRoot(sb.file);
+    const path = typedPath();
+    const parts = path.slice(root.length + 1).split('/');
+    const wrong = parts.find((part) => !PATH_PART.test(part));
+    if (wrong !== undefined || parts.length > 8) {
+      return note(wrong === '' ? 'The path needs a file name at its end, and no empty folder names. For example: myproject/my.sls'
+        : wrong !== undefined ? `"${wrong}" cannot be used as a file or folder name. Use letters, digits, dots, dashes and underscores, and do not start with a dot.`
+          : 'That folder is too deep: use at most 8 names.', true);
+    }
+    const exists = !!(sb.tree && sb.tree.entries.some((entry) => entry.path === path));
+    const isDir = !!(sb.tree && sb.tree.entries.some((entry) => entry.path === path && entry.type === 'dir'));
+    if (isDir) return note(`${path} is a folder on the master. Add a file name, for example ${path}/init.sls`, true);
+    const before = sb.file ? sb.file.path : '';
+    const text = sb.file ? editorText() : '';
+    sb.file = { path, saved: null, replaces: exists };
+    $('#sb-text').value = text;
+    $('#sb-rest').blur();
+    refreshEditor();
+    const state = stateName(path);
+    note((before ? `The file in the editor is now ${path}` : `Started ${path}`) +
+      (exists ? '. The master has a file by that name: "Save to the master" replaces it.' : '. "Save to the master" creates it, with its folders.') +
+      (before ? ` ${before} on the master is left as it is.` : '') +
+      (state ? ` Its state name is "${state}".` : root === '/srv/salt' && !/\.(sls|jinja|py|sh|conf|txt|ya?ml|json|html?)$/i.test(path) ? ' A state file ends in .sls.' : ''));
+    return true;
   }
 
   function setFile(file, text) {
@@ -2007,6 +2060,13 @@
   });
   $('#sb-lib-load').addEventListener('click', buildLibrary);
   $('#sb-text').addEventListener('input', refreshEditor);
+  $('#sb-rest').addEventListener('input', () => { $('#sb-rest-set').hidden = !pathEdited(); });
+  $('#sb-rest').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); usePath(); }
+    if (event.key === 'Escape') { $('#sb-rest').blur(); refreshEditor(); }
+  });
+  $('#sb-rest').addEventListener('change', usePath);    // also when the box is left with the mouse
+  $('#sb-rest-set').addEventListener('click', usePath);
   $('#sb-text').addEventListener('input', paintEditor);
   $('#sb-text').addEventListener('scroll', paintEditor);
   setInterval(paintEditor, 250);      // the text is also set by the buttons, which fire no event
