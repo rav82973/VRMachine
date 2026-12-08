@@ -82,7 +82,7 @@ test('the page gets the rules with the library and the states through the render
   const start = async (sshUser) => {
     const config = {
       masterVm: 'salt-master', minionVm: 'salt-minion', sshUser, sshPassword: 'test-only-password', rootPassword: 'test-only-password',
-      uiPort: 0, sshPort: 22, llmBaseUrl: '', llmModel: '', keyPath: '', dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'vrm-harden-')),
+      uiPort: 0, sshPort: 22, keyPath: '', dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'vrm-harden-')),
     };
     const used = [];
     const app = createApp({ config, multipass: { ACTIONS: new Set(), list: async () => [] }, ssh: { run: async (target, command) => { used.push(command); return { code: 127, stdout: '', stderr: '' }; } } });

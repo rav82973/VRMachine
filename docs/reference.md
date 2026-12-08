@@ -13,7 +13,6 @@ to do when something fails.
 [The State Builder](#the-state-builder) ·
 [Reports](#reports) ·
 [Plugins](#plugins) ·
-[The assistant](#the-assistant-lemonade) ·
 [Safety notes](#safety-notes-for-this-lab) ·
 [The same steps by hand](#the-same-steps-by-hand) ·
 [Virus scan](#virus-scan) ·
@@ -29,8 +28,6 @@ to do when something fails.
 | `rootPassword` | Root password set on both VMs |
 | `masterCloudInit`, `minionCloudInit` | cloud-init file applied when each VM is created |
 | `uiPort` | Port of the VRMachine page |
-| `llmBaseUrl` | Address of Lemonade's API. Empty = try `http://localhost:13305/api/v1`, then port 8000 |
-| `llmModel` | Model the assistant uses, as Lemonade names it, for example `Qwen2.5-3B-Instruct-Hybrid`. A model added to Lemonade by hand is listed as `user.<name>`; either spelling works. Empty = the first model Lemonade lists. The README's "Which model to use" has recommendations |
 | `ubuntuRelease`, `saltLts` | Ubuntu image and Salt LTS line (3008 or 3006) |
 | `masterCpus`, `masterMemory`, `masterDisk`, `minion...` | VM sizes (used when a VM is created) |
 
@@ -99,7 +96,6 @@ user-data it was given (passwords hidden) and the end of its output log.
   for the full event data. "Send test.ping" makes some traffic to watch; the
   latest exchange also flashes on the link between the two machines.
 - **Git**: source control for `/srv/salt` on the master (see below).
-- **Assistant**: plain-language requests through a local Lemonade model (see below).
 - **Reports**: the security and beacon events that arrived and the states that
   were run, with totals, a filter per minion and a CSV download (see below).
 - **Plugins**: optional add-ons. The e-mail plugin sends a mail when something
@@ -362,6 +358,13 @@ adds the use case's event to `/etc/salt/master.d/reactor.conf` and restarts
 salt-master; an event that is already connected is left alone. Nothing is
 applied to a minion.
 
+Each file in the list is also a link. Click one and the kit's copy shows up
+in the editor under its path on the master, with a line on what the file is
+for. From there it is a file like any other: "Save to the master" puts it in
+its folder, and for a state file Check, Dry run and Apply work once it is
+saved. **Download** next to a file saves the kit's copy to this PC under its
+own name, such as `fix.sh`.
+
 | Use case | Files | Event | Then |
 |---|---|---|---|
 | Custom Event App | `custom_event_app/init.sls`, `map.jinja`, `beacon.sls`, `files/scripts/fix.sh`, `files/config/settings.env.jinja`, `_beacons/custom_event_app.py`, `/srv/reactor/custom_event_app.sls` | `salt/beacon/*/custom_event_app/broken` | Apply `custom_event_app`, then `echo down > /opt/custom-event-app/app.status` on the minion |
@@ -466,17 +469,14 @@ offers, with their arguments and documentation (`sys.state_argspec` and
 Load it again after a Salt update.
 
 The state library feeds the forms of step 3: the list of state modules, the
-functions of each, and each function's arguments and documentation. The
-Assistant tab also gets the documentation of the state functions a question
-names.
+functions of each, and each function's arguments and documentation.
 
 **Orchestration** has written notes of its own: 13 short parts on how the orchestrate runner works (running and
 testing, `salt.state`, `salt.function`, `salt.runner` and `salt.wheel`,
 waiting for events, order and requisites, targets, Jinja, failures, reactors,
 worked examples, common mistakes). They were written for Salt 3008 and checked
 against its source. "Read the notes on orchestration" in step 6 shows all of
-it, and the Assistant tab gets the parts that fit a question about
-orchestration.
+it.
 
 **Beacon modules** have notes of the same kind: 13 parts on where the file
 lives and how minions get it, the functions Salt looks for, how the settings
@@ -548,33 +548,6 @@ ignores.
   password. Providers that only allow sign-in through a browser (OAuth) need
   an app password, if they offer one.
 
-## The assistant (Lemonade)
-
-The Assistant tab talks to Lemonade Server on this PC through its
-OpenAI-compatible API. Start Lemonade and download a model in it first. The
-Model list shows what Lemonade has; `llmModel` in the config picks the one
-used by default. When Lemonade has no model by that name, the status at the
-top of the tab says so, and the first model in the list is used until you
-download it or pick another. The model stores nothing: what the assistant knows about the
-lab is in `vrmachine/data/environment.json` on this PC.
-
-- **Learn the lab**: collects the Salt version, the accepted minions, their
-  system facts (OS, kernel, CPUs, memory, IP addresses) and the state files,
-  and saves them to `vrmachine/data/environment.json`. These facts are given
-  to the model with every request. The model itself is not retrained, so
-  press "Learn again" after you add minions or states.
-- **Ask**: type what you want, for example "how much disk space is left on the
-  minion?" or "do a dry run of the webserver state". The model answers with
-  one Salt command, which VRMachine checks before showing it.
-- **Running**: commands that only read (test.ping, disk.usage, service.status,
-  dry runs and similar) run straight away when the box is ticked. Anything
-  that can change a minion (pkg.install, cmd.run, applying a state) waits for
-  you to press "Run this change".
-- After a command runs, the model sums up the output in a sentence or two. The
-  raw output is always shown as well; trust that over the summary.
-
-Small local models make mistakes: check a proposed command before you run it.
-
 ## Safety notes for this lab
 
 - VRMachine listens on 127.0.0.1 only, so other computers cannot reach it. It
@@ -587,8 +560,6 @@ Small local models make mistakes: check a proposed command before you run it.
   for anything real.
 - Only minions whose id matches `/etc/salt/autosign.conf` on the master are
   accepted automatically (by default: the minion VM's name).
-- The assistant can only propose one checked Salt command at a time, and
-  commands that change something never run without your click.
 - The e-mail plugin is the one part of VRMachine that sends facts about the
   lab to another computer: the mail server you name. Its password is stored in
   `vrmachine/data/plugins.json` as it is, like the lab passwords in the config
@@ -648,9 +619,5 @@ and is not used any more: `multipass delete --purge saltlab` removes it.
 - `multipass launch` fails right after you edited a cloud-init file: the file
   is probably not valid YAML. Check the indentation and try again.
 - The link is red after a Windows restart: press "Repair link" in VRMachine.
-- The Assistant tab says Lemonade is not running: start Lemonade Server. If it
-  uses another port, put its address in `llmBaseUrl`.
-- The assistant's answers are slow or cut off: pick a smaller model in the
-  Model list, or one that runs on your GPU or NPU.
 - Git says "Permission denied (publickey)": the deploy key is missing from the
   repository, or it was added without write access and you tried to push.

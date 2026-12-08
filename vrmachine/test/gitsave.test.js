@@ -86,7 +86,7 @@ test('the Git-Save route writes into the states folder it was given and nowhere 
   const statesDir = path.join(fs.mkdtempSync(path.join(work, 'route-')), 'states');
   const config = {
     masterVm: 'salt-master', minionVm: 'salt-minion', sshUser: 'demouser', sshPassword: 'test-only-password', rootPassword: '',
-    uiPort: 0, sshPort: 22, llmBaseUrl: '', llmModel: '', keyPath: '', dataDir: fs.mkdtempSync(path.join(work, 'data-')),
+    uiPort: 0, sshPort: 22, keyPath: '', dataDir: fs.mkdtempSync(path.join(work, 'data-')),
   };
   const used = [];
   const app = createApp({ config, statesDir, multipass: { ACTIONS: new Set(), list: async () => [] }, ssh: { run: async (target, command) => { used.push(command); return { code: 127, stdout: '', stderr: '' }; } } });

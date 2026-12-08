@@ -13,7 +13,6 @@ const zlib = require('zlib');
 const { createApp } = require('../server');
 const builder = require('../lib/statebuilder');
 const library = require('../lib/statelibrary');
-const assistant = require('../lib/assistant');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'vrm-builder-'));
 
@@ -281,7 +280,7 @@ function fakeMaster() {
 async function startApp(master, extra) {
   const config = Object.assign({
     masterVm: 'salt-master', minionVm: 'salt-minion', sshUser: 'demouser', sshPassword: 'test-only-password', rootPassword: '',
-    uiPort: 0, sshPort: 22, llmBaseUrl: '', llmModel: '', keyPath: '', dataDir: fs.mkdtempSync(path.join(work, 'data-')),
+    uiPort: 0, sshPort: 22, keyPath: '', dataDir: fs.mkdtempSync(path.join(work, 'data-')),
   }, extra || {});
   const multipass = {
     ACTIONS: new Set(),
@@ -444,10 +443,3 @@ test('connecting an event restarts salt-master, and a failed restart is reported
   assert.equal(master.restarts, 1);
 });
 
-test('the Assistant tab gets the reference text of the state functions a question names', async (t) => {
-  const { app, config } = await startApp(fakeMaster());
-  t.after(() => app.close());
-  writeLibrary(config.dataDir);
-  assert.match(assistant.stateNotes(config, 'how do I use file.managed?'), /file\.managed\(name, source=null/);
-  assert.match(assistant.stateNotes(config, 'is the minion up?'), /7 state functions in 5 modules/);
-});

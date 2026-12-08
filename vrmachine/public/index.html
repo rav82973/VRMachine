@@ -89,7 +89,6 @@
         <button class="tab" type="button" role="tab" data-tab="keys">Keys</button>
         <button class="tab" type="button" role="tab" data-tab="git">Git</button>
         <button class="tab" type="button" role="tab" data-tab="cloudinit">Cloud-init</button>
-        <button class="tab" type="button" role="tab" data-tab="assistant">Assistant</button>
         <button class="tab" type="button" role="tab" data-tab="reports">Reports</button>
         <button class="tab" type="button" role="tab" data-tab="plugins">Plugins</button>
       </div>
@@ -222,26 +221,6 @@
       </div>
       <div id="tab-plugins" class="tab-panel" hidden>
         <div id="plugins-body"></div>
-      </div>
-      <div id="tab-assistant" class="tab-panel" hidden>
-        <div class="assistant-head">
-          <span id="ai-status" class="pill pill-muted">Looking for Lemonade...</span>
-          <label class="inline">Model
-            <select id="ai-model"></select>
-          </label>
-          <label class="inline check"><input id="ai-auto" type="checkbox" checked> Run read-only commands without asking</label>
-        </div>
-        <details id="ai-knows" class="ai-knows">
-          <summary>What the assistant knows about this lab</summary>
-          <ul id="ai-profile" class="ai-profile"></ul>
-          <button id="ai-learn" class="btn btn-small" type="button">Learn the lab</button>
-          <span class="hint">Collects the minions, their system facts and the state files, and gives them to the model with every request.</span>
-        </details>
-        <div id="ai-log" class="ai-log" tabindex="0"></div>
-        <form id="ai-form" class="ai-form" autocomplete="off">
-          <input id="ai-input" type="text" placeholder="Ask in plain words, for example: how much disk space is left on the minion?" spellcheck="true">
-          <button id="ai-send" class="btn btn-primary" type="submit">Ask</button>
-        </form>
       </div>
     </section>
 
