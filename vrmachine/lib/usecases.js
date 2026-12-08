@@ -26,6 +26,16 @@ const USE_CASES = {
       '/srv/salt/_beacons/custom_event_app.py',
       '/srv/reactor/custom_event_app.sls',
     ],
+    // What each file is, and what to do with it once it is saved on the master.
+    what: {
+      '/srv/salt/custom_event_app/init.sls': 'The state. Save it, then Apply sets the app up on the minion.',
+      '/srv/salt/custom_event_app/map.jinja': 'Values per operating system. The states import it; it is not applied by itself.',
+      '/srv/salt/custom_event_app/beacon.sls': 'Switches the beacon on. Save it, then Apply (state custom_event_app.beacon).',
+      '/srv/salt/custom_event_app/files/config/settings.env.jinja': 'Template of the settings file. The state copies it to the minion.',
+      '/srv/salt/custom_event_app/files/scripts/fix.sh': 'The repair script. The reactor runs it on the minion.',
+      '/srv/salt/_beacons/custom_event_app.py': 'The beacon module. The beacon state fetches it to the minion.',
+      '/srv/reactor/custom_event_app.sls': 'The reactor file. It stays on the master; connect its event in step 5.',
+    },
     reactor: { tag: 'salt/beacon/*/custom_event_app/broken', files: ['/srv/reactor/custom_event_app.sls'] },
     state: 'custom_event_app',
     open: '/srv/salt/custom_event_app/init.sls',
@@ -46,7 +56,7 @@ function local(statesDir, masterPath) {
 
 function list(statesDir) {
   return Object.entries(USE_CASES).map(([id, useCase]) => ({
-    id, label: useCase.label, about: useCase.about, files: useCase.files, state: useCase.state,
+    id, label: useCase.label, about: useCase.about, files: useCase.files, state: useCase.state, what: useCase.what || {},
     reactor: useCase.reactor ? useCase.reactor.tag : '',
     available: useCase.files.every((file) => fs.existsSync(local(statesDir, file))),
   }));
@@ -79,4 +89,14 @@ async function install(ssh, target, statesDir, id, options) {
   };
 }
 
-module.exports = { USE_CASES, list, install };
+// One file of a use case, as the kit holds it, for the editor or a download.
+function file(statesDir, id, masterPath) {
+  const useCase = pick(String(id || ''));
+  const wanted = String(masterPath || '');
+  if (!useCase.files.includes(wanted)) throw bad(`${useCase.label} has no such file.`, 404);
+  const from = local(statesDir, wanted);
+  if (!fs.existsSync(from)) throw bad(`The kit's states folder has no ${localStates.place(wanted).relative}. Get the kit again, or run "git pull" in its folder.`, 409);
+  return { id, path: wanted, name: wanted.slice(wanted.lastIndexOf('/') + 1), relative: 'states/' + localStates.place(wanted).relative, content: fs.readFileSync(from, 'utf8').replace(/\r\n?/g, '\n') };
+}
+
+module.exports = { USE_CASES, list, install, file };

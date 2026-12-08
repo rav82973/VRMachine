@@ -73,6 +73,19 @@ test('a use case is copied to the master, and its event is connected once', asyn
   assert.match(made.next, /echo down > \/opt\/custom-event-app\/app\.status/);
 });
 
+test('one file of a use case can be read for the editor or a download, and nothing else', () => {
+  const got = useCases.file(STATES, 'custom_event_app', '/srv/salt/custom_event_app/files/scripts/fix.sh');
+  assert.deepEqual([got.name, got.relative, got.path], ['fix.sh', 'states/custom_event_app/files/scripts/fix.sh', '/srv/salt/custom_event_app/files/scripts/fix.sh']);
+  assert.ok(got.content.startsWith('#!/bin/sh\n'));
+  assert.equal(useCases.file(STATES, 'custom_event_app', '/srv/reactor/custom_event_app.sls').relative, 'states/_reactor/custom_event_app.sls');
+  const listed = useCases.list(STATES)[0];
+  for (const file of listed.files) assert.ok(listed.what[file], file + ' is explained');
+  for (const wrong of ['/srv/salt/top.sls', '/srv/salt/custom_event_app/../../etc/passwd', '../README.md', '', 'C:\\Windows\\win.ini']) {
+    assert.throws(() => useCases.file(STATES, 'custom_event_app', wrong), (err) => err.status === 404, wrong);
+  }
+  assert.throws(() => useCases.file(STATES, 'nope', '/srv/salt/custom_event_app/init.sls'), (err) => err.status === 404);
+});
+
 test('an unknown use case, or one whose files are missing, writes nothing', async () => {
   const master = fakeMaster();
   await assert.rejects(useCases.install(master.ssh, {}, STATES, 'nope', {}), (err) => err.status === 404);

@@ -13,8 +13,6 @@ const DEFAULTS = {
   sshKeyFile: 'lab-ssh-key', // private key made by the build; relative to the config file's folder
   uiPort: 8650,
   sshPort: 22,
-  llmBaseUrl: '', // empty = find Lemonade on its usual ports
-  llmModel: '', // empty = the first model Lemonade lists
 };
 
 const VM_NAME = /^[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/;
@@ -55,12 +53,6 @@ function loadConfig(file) {
   }
   if (config.sshUser && !/^[a-z_][a-z0-9_-]{0,31}$/.test(config.sshUser)) {
     throw new Error(`sshUser in ${configFile} must be a Linux user name`);
-  }
-  for (const key of ['llmBaseUrl', 'llmModel']) {
-    if (typeof config[key] !== 'string') throw new Error(`${key} in ${configFile} must be text`);
-  }
-  if (config.llmBaseUrl && !/^https?:\/\/[A-Za-z0-9.:\[\]-]+(\/[A-Za-z0-9._~\/-]*)?$/.test(config.llmBaseUrl)) {
-    throw new Error(`llmBaseUrl in ${configFile} must look like http://localhost:13305/api/v1`);
   }
   if (typeof config.sshKeyFile !== 'string') throw new Error(`sshKeyFile in ${configFile} must be text`);
   config.file = configFile;

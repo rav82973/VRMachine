@@ -448,7 +448,7 @@ test('the server records the event bus, serves the report and tells the plugins'
   t.after(mail.close);
   const config = {
     masterVm: 'salt-master', minionVm: 'salt-minion', sshUser: 'demouser', sshPassword: 'test-only-password', rootPassword: '',
-    uiPort: 0, sshPort: 22, llmBaseUrl: '', llmModel: '', keyPath: '', dataDir: dataDir(),
+    uiPort: 0, sshPort: 22, keyPath: '', dataDir: dataDir(),
   };
   const streams = [];
   let masterUp = false;

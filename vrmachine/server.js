@@ -21,7 +21,6 @@ const realSsh = require('./lib/ssh');
 const salt = require('./lib/salt');
 const events = require('./lib/events');
 const gitStates = require('./lib/gitstates');
-const assistant = require('./lib/assistant');
 const builder = require('./lib/statebuilder');
 const stateLibrary = require('./lib/statelibrary');
 const minions = require('./lib/minions');
@@ -631,11 +630,6 @@ function createApp(options) {
     'POST /api/git/pull': async () => gitStates.pull(ssh, await targetFor(config.masterVm)),
     'POST /api/git/commit': async (body) => gitStates.commit(ssh, await targetFor(config.masterVm), body),
     'POST /api/git/disconnect': async () => gitStates.disconnect(ssh, await targetFor(config.masterVm)),
-    // Assistant (local model served by Lemonade)
-    'GET /api/assistant/status': () => assistant.status(config),
-    'POST /api/assistant/learn': async () => assistant.summarize(await assistant.learn(ssh, await targetFor(config.masterVm), config)),
-    'POST /api/assistant/ask': (body) => assistant.ask(config, body),
-    'POST /api/assistant/explain': (body) => assistant.explain(config, body),
     // State Builder: files and folders on the master, the state library, drafts from the model
     'GET /api/builder/tree': async () => builder.tree(ssh, await targetFor(config.masterVm)),
     'POST /api/builder/scaffold': async (body) => {
@@ -645,6 +639,7 @@ function createApp(options) {
     },
     // Sample use cases from the kit's states folder: list them, or put one on the master.
     'GET /api/builder/usecases': () => ({ useCases: useCases.list(options.statesDir || path.join(__dirname, '..', 'states')) }),
+    'GET /api/builder/usecase-file': (body, query) => useCases.file(options.statesDir || path.join(__dirname, '..', 'states'), query.get('id'), query.get('path')),
     'POST /api/builder/usecase': async (body) => {
       const target = await targetFor(config.masterVm);
       const made = await useCases.install(ssh, target, options.statesDir || path.join(__dirname, '..', 'states'), body.id, { connect: body.connect !== false });

@@ -15,7 +15,6 @@ const { createApp } = require('../server');
 const salt = require('../lib/salt');
 const { loadConfig } = require('../lib/config');
 const events = require('../lib/events');
-const assistant = require('../lib/assistant');
 const http = require('http');
 
 const PASSWORD = 'test-only-password';
@@ -137,31 +136,6 @@ function startFakeSsh() {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-// ---- fake Lemonade server --------------------------------------------------------------
-let llmServer;
-let llmRequests = [];
-let llmAnswer = '';
-
-function startFakeLlm() {
-  const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
-      res.setHeader('Content-Type', 'application/json');
-      if (req.url === '/api/v1/models') {
-        res.end(JSON.stringify({ object: 'list', data: [{ id: 'Llama-3.2-1B-Instruct-Hybrid' }, { id: 'Phi-3.5-Mini-Instruct-GGUF' }] }));
-      } else if (req.url === '/api/v1/chat/completions') {
-        llmRequests.push(JSON.parse(body));
-        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: llmAnswer } }] }));
-      } else {
-        res.statusCode = 404;
-        res.end('{}');
-      }
-    });
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
-}
-
 // ---- shared set-up -------------------------------------------------------------
 let sshServer;
 let app;
@@ -172,7 +146,7 @@ async function startApp(overrides) {
   const config = Object.assign({
     masterVm: 'salt-master', minionVm: 'salt-minion', rootPassword: 'not-used-when-sshUser-is-set', sshUser: 'demouser', sshPassword: PASSWORD,
     uiPort: 0, sshPort: sshServer.address().port,
-    llmBaseUrl: `http://127.0.0.1:${llmServer.address().port}/api/v1`, llmModel: '', dataDir: path.join(work, 'data'),
+    dataDir: path.join(work, 'data'),
   }, overrides);
   const instance = createApp({ config });
   const listenPort = await instance.listen();
@@ -196,7 +170,6 @@ test.before(async () => {
   process.env.VRM_MULTIPASS = path.join(__dirname, 'fake-multipass.js');
   process.env.FAKE_MP_STATE = stateFile;
   sshServer = await startFakeSsh();
-  llmServer = await startFakeLlm();
   const started = await startApp();
   app = started.instance;
   port = started.listenPort;
@@ -206,7 +179,6 @@ test.before(async () => {
 test.after(async () => {
   await app.close();
   await new Promise((resolve) => sshServer.close(resolve));
-  await new Promise((resolve) => llmServer.close(resolve));
   fs.rmSync(work, { recursive: true, force: true });
 });
 
@@ -215,7 +187,6 @@ test.beforeEach(() => {
   seen.raw.length = 0;
   linkOpen = true;
   gitFails = false;
-  llmRequests = [];
 });
 
 // ---- page and access control -----------------------------------------------------
@@ -530,111 +501,6 @@ test('git: a failure from the repository is passed on with the current status', 
   assert.equal(res.status, 409);
   assert.match(res.data.error, /Permission denied/);
   assert.equal(res.data.status.connected, false);
-});
-
-// ---- assistant -----------------------------------------------------------------------------------
-test('assistant: finds Lemonade, takes the first model it lists, and learns the lab', async () => {
-  let res = await api('/api/assistant/status');
-  assert.equal(res.data.reachable, true);
-  assert.deepEqual(res.data.models, ['Llama-3.2-1B-Instruct-Hybrid', 'Phi-3.5-Mini-Instruct-GGUF']);
-  assert.equal(res.data.model, 'Llama-3.2-1B-Instruct-Hybrid');
-  assert.equal(res.data.profile, null);
-  assert.equal(res.data.configuredMissing, false);
-  // llmModel names a model Lemonade has (case does not matter), or one it does not have
-  const lemonade = `http://127.0.0.1:${llmServer.address().port}/api/v1`;
-  const there = await assistant.status({ llmBaseUrl: lemonade, llmModel: 'phi-3.5-mini-instruct-gguf', dataDir: path.join(work, 'data') });
-  assert.deepEqual([there.model, there.configuredMissing], ['Phi-3.5-Mini-Instruct-GGUF', false]);
-  const missing = await assistant.status({ llmBaseUrl: lemonade, llmModel: 'Qwen2.5-3B-Instruct-Hybrid', dataDir: path.join(work, 'data') });
-  assert.deepEqual([missing.model, missing.configured, missing.configuredMissing], ['Qwen2.5-3B-Instruct-Hybrid', 'Qwen2.5-3B-Instruct-Hybrid', true]);
-
-  res = await api('/api/assistant/learn', { method: 'POST', body: {} });
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.data.lines, [
-    'Salt 3008.6 (Test)',
-    'Minions: salt-minion',
-    'salt-minion: Ubuntu 24.04, kernel 6.8.0-49-generic, 2 CPUs, 1963 MB RAM, IPs 192.168.64.12, Salt 3008.6',
-    'States: labtest, webserver',
-  ]);
-  const saved = JSON.parse(fs.readFileSync(path.join(work, 'data', 'environment.json'), 'utf8'));
-  assert.match(saved.states[0].content, /pkg\.installed/);
-  assert.ok((await api('/api/assistant/status')).data.profile.learnedAt);
-});
-
-test('assistant: a request becomes a checked Salt command', async () => {
-  llmAnswer = '<think>The user wants disk info.</think>\n```json\n{"say": "Checking disk usage.", "action": "run", "target": "salt-minion", "function": "disk.usage", "args": []}\n```';
-  let res = await api('/api/assistant/ask', { method: 'POST', body: { prompt: 'how full is the disk on the minion?', history: [{ role: 'user', content: 'hi' }, { role: 'system', content: 'ignored' }] } });
-  assert.equal(res.status, 200);
-  assert.equal(res.data.say, 'Checking disk usage.');
-  assert.deepEqual(res.data.action, { type: 'run', target: 'salt-minion', fun: 'disk.usage', args: [], command: "salt --out=json --static --timeout=30 -- 'salt-minion' 'disk.usage'", readOnly: true });
-  const sent = llmRequests[0];
-  assert.equal(sent.model, 'Llama-3.2-1B-Instruct-Hybrid');
-  assert.deepEqual(sent.messages.map((message) => message.role), ['system', 'user', 'user']);
-  assert.match(sent.messages[0].content, /States you may apply: labtest, webserver/);
-  assert.match(sent.messages[0].content, /salt-minion: Ubuntu 24\.04/);
-
-  llmAnswer = '{"say": "Installing htop.", "action": "run", "target": "salt-minion", "function": "pkg.install", "args": ["htop"]}';
-  res = await api('/api/assistant/ask', { method: 'POST', body: { prompt: 'install htop' } });
-  assert.equal(res.data.action.readOnly, false);
-
-  llmAnswer = '{"say": "Dry run.", "action": "apply", "target": "salt-minion", "state": "webserver", "test": true}';
-  res = await api('/api/assistant/ask', { method: 'POST', body: { prompt: 'try the webserver state' } });
-  assert.deepEqual([res.data.action.type, res.data.action.state, res.data.action.test, res.data.action.readOnly], ['apply', 'webserver', true, true]);
-
-  llmAnswer = '{"say": "Applying.", "action": "run", "target": "*", "function": "state.apply", "args": ["labtest"]}';
-  res = await api('/api/assistant/ask', { method: 'POST', body: { prompt: 'apply labtest' } });
-  assert.deepEqual([res.data.action.type, res.data.action.state, res.data.action.test, res.data.action.readOnly], ['apply', 'labtest', false, false]);
-});
-
-test('assistant: unusable answers never become commands', async () => {
-  const ask = async (answer) => {
-    llmAnswer = answer;
-    return (await api('/api/assistant/ask', { method: 'POST', body: { prompt: 'do something' } })).data;
-  };
-  let data = await ask('Sure! I would run salt * test.ping for you.');
-  assert.equal(data.action, null);
-  assert.match(data.problem, /expected format/);
-  data = await ask('{"say": "x", "action": "run", "target": "*", "function": "test.ping; reboot", "args": []}');
-  assert.equal(data.action, null);
-  assert.match(data.problem, /cannot use/);
-  data = await ask('{"say": "x", "action": "apply", "target": "*", "state": "made-up-state", "test": false}');
-  assert.equal(data.action, null);
-  assert.match(data.problem, /not in \/srv\/salt/);
-  data = await ask('{"say": "A grain is a fact about a minion.", "action": "none"}');
-  assert.deepEqual([data.say, data.action, data.problem], ['A grain is a fact about a minion.', null, '']);
-  assert.equal((await api('/api/assistant/ask', { method: 'POST', body: { prompt: '' } })).status, 400);
-});
-
-test('assistant: explains a result, and says so when Lemonade is not running', async () => {
-  llmAnswer = 'The root disk on salt-minion is 31% full.';
-  const res = await api('/api/assistant/explain', { method: 'POST', body: { question: 'disk?', command: 'salt ...', result: { 'salt-minion': { '/': { capacity: '31%' } } } } });
-  assert.equal(res.data.say, 'The root disk on salt-minion is 31% full.');
-  assert.match(llmRequests[0].messages[1].content, /"capacity":"31%"/);
-
-  const other = await startApp({ llmBaseUrl: 'http://127.0.0.1:9/api/v1' });
-  try {
-    const call = (pathname, options) => fetch(`http://127.0.0.1:${other.listenPort}${pathname}`, Object.assign({ headers: { 'X-VRM-Token': other.instance.token, 'Content-Type': 'application/json' } }, options));
-    const status = await (await call('/api/assistant/status')).json();
-    assert.equal(status.reachable, false);
-    assert.match(status.error, /Lemonade is not answering/);
-    const asked = await call('/api/assistant/ask', { method: 'POST', body: JSON.stringify({ prompt: 'ping' }) });
-    assert.equal(asked.status, 503);
-  } finally {
-    await other.instance.close();
-  }
-});
-
-test('assistant helpers: JSON extraction and model choice', () => {
-  assert.deepEqual(assistant.extractJson('thinking...</think> {"action": "none", "say": "hi"} trailing'), { action: 'none', say: 'hi' });
-  assert.equal(assistant.extractJson('no json here'), null);
-  assert.equal(assistant.pickModel(['a', 'b'], '', ''), 'a');
-  assert.equal(assistant.pickModel(['a', 'b'], 'b', ''), 'b');
-  assert.equal(assistant.pickModel(['a', 'b'], '', 'configured-model'), 'configured-model');
-  // a model added in Lemonade by hand is listed as user.<name>; the config may leave the prefix out
-  assert.equal(assistant.pickModel(['Qwen2.5-3B-Instruct-NPU', 'user.Qwen2.5-3B-Instruct-Hybrid'], '', 'Qwen2.5-3B-Instruct-Hybrid'), 'user.Qwen2.5-3B-Instruct-Hybrid');
-  assert.equal(assistant.pickModel(['qwen2.5-3b-instruct-hybrid'], '', 'Qwen2.5-3B-Instruct-Hybrid'), 'qwen2.5-3b-instruct-hybrid');
-  assert.equal(assistant.findModel(['a'], 'missing'), '');
-  assert.equal(assistant.pickModel(['a'], 'missing', 'configured-model'), 'configured-model');
-  assert.equal(assistant.pickModel([], '', ''), '');
 });
 
 // ---- logins, sudo and cloud-init ------------------------------------------------------------------
