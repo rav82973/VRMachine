@@ -167,7 +167,12 @@
           <div id="sb-pane" class="sb-pane"></div>
           <div class="sb-editor">
             <div class="sb-file">
-              <span id="sb-path" class="mono">No file open</span>
+              <div class="sb-pathrow">
+                <span id="sb-root" class="mono" title="State files live under /srv/salt on the master">/srv/salt/</span>
+                <input id="sb-rest" class="mono" type="text" spellcheck="false" autocomplete="off" maxlength="230" placeholder="myproject/my.sls" aria-label="Folder and file name under /srv/salt" title="Folder and file name. Change it and press Enter to save the file under another path.">
+                <button id="sb-rest-set" class="btn btn-small" type="button" hidden>Use this path</button>
+              </div>
+              <span id="sb-path" class="hint">No file open. Type a folder and file name above to start a new one.</span>
               <span id="sb-url" class="hint mono"></span>
             </div>
             <div class="sb-colorbox"><pre id="sb-colors" class="sb-colors" aria-hidden="true"></pre>
