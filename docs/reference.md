@@ -362,6 +362,13 @@ adds the use case's event to `/etc/salt/master.d/reactor.conf` and restarts
 salt-master; an event that is already connected is left alone. Nothing is
 applied to a minion.
 
+Each file in the list is also a link. Click one and the kit's copy shows up
+in the editor under its path on the master, with a line on what the file is
+for. From there it is a file like any other: "Save to the master" puts it in
+its folder, and for a state file Check, Dry run and Apply work once it is
+saved. **Download** next to a file saves the kit's copy to this PC under its
+own name, such as `fix.sh`.
+
 | Use case | Files | Event | Then |
 |---|---|---|---|
 | Custom Event App | `custom_event_app/init.sls`, `map.jinja`, `beacon.sls`, `files/scripts/fix.sh`, `files/config/settings.env.jinja`, `_beacons/custom_event_app.py`, `/srv/reactor/custom_event_app.sls` | `salt/beacon/*/custom_event_app/broken` | Apply `custom_event_app`, then `echo down > /opt/custom-event-app/app.status` on the minion |

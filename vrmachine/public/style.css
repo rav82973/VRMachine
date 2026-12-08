@@ -508,4 +508,7 @@ textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px
 .sb-harden .hint { flex: none; }
 
 .sb-usecase { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
-.sb-usecase details ul { margin: 4px 0 0 18px; font-size: 12px; }
+.sb-usecase-files { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.sb-usecase-files li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; font-size: 12px; }
+.sb-usecase-files li a { color: var(--info); word-break: break-all; }
+.sb-usecase-files li .hint { grid-column: 1 / -1; }
