@@ -38,7 +38,8 @@ function fakeMaster() {
 
 test('the Custom Event App is complete in the states folder', () => {
   const listed = useCases.list(STATES);
-  assert.deepEqual(listed.map((item) => [item.id, item.label, item.available]), [['custom_event_app', 'Custom Event App', true]]);
+  assert.deepEqual(listed.map((item) => [item.id, item.label, item.available]),
+    [['custom_event_app', 'Custom Event App', true], ['config_tamper', 'Config Tamper', true], ['file_change', 'File Change', true]]);
   const item = listed[0];
   assert.equal(item.reactor, 'salt/beacon/*/custom_event_app/broken');
   for (const wanted of ['init.sls', 'map.jinja', 'beacon.sls', 'files/scripts/fix.sh']) assert.ok(item.files.includes('/srv/salt/custom_event_app/' + wanted), wanted);
@@ -84,6 +85,59 @@ test('one file of a use case can be read for the editor or a download, and nothi
     assert.throws(() => useCases.file(STATES, 'custom_event_app', wrong), (err) => err.status === 404, wrong);
   }
   assert.throws(() => useCases.file(STATES, 'nope', '/srv/salt/custom_event_app/init.sls'), (err) => err.status === 404);
+});
+
+test('Config Tamper and File Change keep every file in their own folder, the reactor file too', async () => {
+  const read = (relative) => fs.readFileSync(path.join(STATES, relative), 'utf8');
+  const listed = useCases.list(STATES);
+  for (const id of ['config_tamper', 'file_change']) {
+    const item = listed.find((entry) => entry.id === id);
+    assert.equal(item.available, true);
+    assert.equal(item.reactor, `salt/beacon/*/${id}/*`);
+    for (const file of item.files) {
+      builder.checkPath(file, true);
+      assert.ok(item.what[file], file + ' is explained');
+      const got = useCases.file(STATES, id, file);
+      assert.ok(got.relative.startsWith(`states/${id}/`), got.relative);   // nothing outside its folder
+      assert.ok(!got.content.includes('\r') && !/BEGIN [A-Z ]*PRIVATE KEY|\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(got.content), file);
+    }
+    // every file in the folder, the README aside, is part of the use case
+    const inFolder = [];
+    const walk = (dir, prefix) => fs.readdirSync(dir, { withFileTypes: true }).forEach((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name), prefix + entry.name + '/') : inFolder.push(prefix + entry.name)));
+    walk(path.join(STATES, id), '');
+    assert.deepEqual(inFolder.filter((name) => name !== 'README.md').sort(), item.files.map((file) => useCases.file(STATES, id, file).relative.slice(`states/${id}/`.length)).sort());
+    assert.equal(useCases.file(STATES, id, `/srv/reactor/${id}.sls`).relative, `states/${id}/reactor/${id}.sls`);
+    assert.match(read(`${id}/reactor/${id}.sls`), new RegExp(`local\\.state\\.apply:\\n {4}- tgt: \\{\\{ data\\['id'\\] \\}\\}\\n {4}- args:\\n {6}- mods: ${id}\\n`));
+    assert.match(read(`${id}/beacon.sls`), new RegExp(`beacon\\.present:\\n {4}- name: ${id}\\n {4}- save: True\\n {4}- beacon_module: (service|inotify)\\n`));
+    assert.match(read(`${id}/init.sls`), new RegExp(`\\{% from "${id}/map\\.jinja" import ${id} with context %\\}[\\s\\S]*include:\\n {2}- ${id}\\.beacon\\n`));
+    assert.ok(read(`${id}/files/scripts/record.sh`).startsWith('#!/bin/sh\n'));
+    assert.match(read(`${id}/README.md`), /Warning|Read `map\.jinja` before/);
+  }
+  // Config Tamper: the service beacon with onchangeonly; the reactor acts only when the service runs; SSH kept off
+  assert.match(read('config_tamper/beacon.sls'), /- services:\n {8}\{\{ config_tamper\.service \}\}:\n {10}onchangeonly: True\n/);
+  assert.match(read('config_tamper/reactor/config_tamper.sls'), /data\.get\(service, \{\}\)\.get\('running'\)/);
+  assert.match(read('config_tamper/init.sls'), /service\.dead:\n {4}- name: \{\{ config_tamper\.service \}\}\n {4}- enable: False\n/);
+  assert.match(useCases.USE_CASES.config_tamper.about + useCases.USE_CASES.config_tamper.next, /switches SSH off[\s\S]*[Nn]ever[\s\S]*master/);
+  // File Change: inotify on the folder; the reactor answers sshd_config only; sshd checks the file before it is used
+  assert.match(read('file_change/beacon.sls'), /- files:\n {8}\{\{ file_change\.watch_dir \}\}:\n {10}mask:\n[\s\S]*- disable_during_state_run: True\n/);
+  assert.match(read('file_change/reactor/file_change.sls'), /data\.get\('path'\) == '\/etc\/ssh\/sshd_config'/);
+  assert.match(read('file_change/init.sls'), /- check_cmd: \/usr\/sbin\/sshd -t -f\n/);
+  const config = read('file_change/files/config/sshd_config.jinja');
+  for (const line of ['PermitEmptyPasswords no', 'X11Forwarding no', 'HostbasedAuthentication no', 'IgnoreRhosts yes', 'MaxAuthTries {{ ssh.max_auth_tries }}', 'PermitRootLogin {{ ssh.permit_root_login }}', 'PasswordAuthentication {{ ssh.password_authentication }}', 'LogLevel VERBOSE']) {
+    assert.ok(config.includes('\n' + line + '\n'), line);
+  }
+  // the lab logs in with a password, so the defaults must not lock it out
+  assert.match(read('file_change/map.jinja'), /'permit_root_login': 'yes',\n {4}'password_authentication': 'yes',/);
+
+  // on the master the reactor file goes to /srv/reactor, and each event gets its own mapping
+  const master = fakeMaster();
+  for (const id of ['config_tamper', 'file_change']) {
+    const made = await useCases.install(master.ssh, {}, STATES, id, { connect: true });
+    assert.equal(made.connected, true);
+    assert.equal(master.files.get(`/srv/reactor/${id}.sls`), read(`${id}/reactor/${id}.sls`));
+    assert.ok(![...master.files.keys()].some((name) => name.includes('/reactor/') && name.startsWith('/srv/salt/')));
+  }
+  assert.match(master.conf, /- 'salt\/beacon\/\*\/config_tamper\/\*':\n {4}- \/srv\/reactor\/config_tamper\.sls\n[\s\S]*- 'salt\/beacon\/\*\/file_change\/\*':\n {4}- \/srv\/reactor\/file_change\.sls/);
 });
 
 test('an unknown use case, or one whose files are missing, writes nothing', async () => {

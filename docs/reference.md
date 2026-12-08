@@ -384,7 +384,23 @@ own name, such as `fix.sh`.
 |---|---|---|---|
 | Custom Event App | `custom_event_app/init.sls`, `map.jinja`, `beacon.sls`, `files/scripts/fix.sh`, `files/config/settings.env.jinja`, `_beacons/custom_event_app.py`, `/srv/reactor/custom_event_app.sls` | `salt/beacon/*/custom_event_app/broken` | Apply `custom_event_app`, then `echo down > /opt/custom-event-app/app.status` on the minion |
 
-See `states/custom_event_app/README.md` for what each file does.
+| Config Tamper | `config_tamper/init.sls`, `map.jinja`, `beacon.sls`, `undo.sls`, `files/scripts/record.sh`, `/srv/reactor/config_tamper.sls` | `salt/beacon/*/config_tamper/*` | Apply `config_tamper` to a minion (this switches SSH off there), then `systemctl start ssh` on its console |
+| File Change | `file_change/init.sls`, `map.jinja`, `beacon.sls`, `undo.sls`, `files/config/sshd_config.jinja`, `files/scripts/record.sh`, `/srv/reactor/file_change.sls` | `salt/beacon/*/file_change/*` | Check `map.jinja`, apply `file_change`, then `echo "PermitEmptyPasswords yes" >> /etc/ssh/sshd_config` on the minion |
+
+Each use case has a README in its folder under `states` that says what every
+file does.
+
+Two cautions. **Config Tamper switches the SSH service off** on the minion it
+is applied to: SSH logins to that machine stop, VRMachine's included, while
+Salt keeps working. Do not apply it to the Salt master; `config_tamper.undo`
+switches SSH on again. **File Change replaces `/etc/ssh/sshd_config`** with
+its known good copy. Root login and password login stay allowed by default,
+so the lab keeps working; tighten them in its `map.jinja` when every user
+has an SSH key.
+
+Config Tamper and File Change keep their reactor file in their own folder in
+the kit (`states/config_tamper/reactor/`, `states/file_change/reactor/`).
+On the master it is copied to `/srv/reactor`, where a reactor file belongs.
 
 ### A beacon of your own (CUSTOM)
 

@@ -639,6 +639,16 @@ the master and connects the event to the reactor file. Apply the state
 later. [states/custom_event_app/README.md](states/custom_event_app/README.md)
 describes every file and how to make it your own.
 
+Two more sample use cases show Salt's own beacons with a reactor:
+
+- **Config Tamper** keeps the SSH service switched off. The service beacon,
+  with `onchangeonly`, reports when someone starts it, and the reactor applies
+  the baseline again. Applying it switches SSH off on that minion, so read
+  [states/config_tamper/README.md](states/config_tamper/README.md) first.
+- **File Change** keeps `/etc/ssh/sshd_config` as a known good, hardened copy.
+  The inotify beacon reports a change to the file, and the reactor puts the
+  copy back. See [states/file_change/README.md](states/file_change/README.md).
+
 ### Reports: what happened in the lab
 
 The event bus shows what is happening now. The **Reports** tab shows what has

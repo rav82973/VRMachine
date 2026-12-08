@@ -1,0 +1,19 @@
+{#- Config Tamper: the values that differ per operating system family.
+    Other files of this use case import them:
+      {% from "config_tamper/map.jinja" import config_tamper with context %}
+    Pillar can override any of them under the key "config_tamper". -#}
+{% set os_values = salt['grains.filter_by']({
+    'Debian': {
+        'service': 'ssh',
+        'socket': 'ssh.socket',
+    },
+    'RedHat': {
+        'service': 'sshd',
+        'socket': '',
+    },
+}, grain='os_family', default='Debian') %}
+{% do os_values.update({
+    'check_every': 5,
+    'log_file': '/var/log/config-tamper.log',
+}) %}
+{% set config_tamper = salt['pillar.get']('config_tamper', default=os_values, merge=True) %}

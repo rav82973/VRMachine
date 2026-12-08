@@ -1,0 +1,37 @@
+{#- File Change: the values of the known good sshd_config, and what
+    differs per operating system family.
+    Other files of this use case import them:
+      {% from "file_change/map.jinja" import file_change with context %}
+    Pillar can override any of them under the key "file_change".
+
+    Two values decide who can still log in. They are set so that this
+    lab keeps working, where VRMachine logs in with a password:
+      permit_root_login        'yes'. Tighten to 'prohibit-password'
+                               (keys only) or 'no' once you log in as
+                               another user.
+      password_authentication  'yes'. Set to 'no' once every user has
+                               an SSH key. -#}
+{% set os_values = salt['grains.filter_by']({
+    'Debian': {
+        'service': 'ssh',
+        'sftp_server': '/usr/lib/openssh/sftp-server',
+    },
+    'RedHat': {
+        'service': 'sshd',
+        'sftp_server': '/usr/libexec/openssh/sftp-server',
+    },
+}, grain='os_family', default='Debian') %}
+{% do os_values.update({
+    'config_file': '/etc/ssh/sshd_config',
+    'watch_dir': '/etc/ssh',
+    'log_file': '/var/log/file-change.log',
+    'port': 22,
+    'permit_root_login': 'yes',
+    'password_authentication': 'yes',
+    'max_auth_tries': 4,
+    'login_grace_time': 60,
+    'client_alive_interval': 300,
+    'client_alive_count_max': 2,
+    'include_dropins': True,
+}) %}
+{% set file_change = salt['pillar.get']('file_change', default=os_values, merge=True) %}

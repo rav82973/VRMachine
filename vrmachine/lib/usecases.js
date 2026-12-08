@@ -41,6 +41,59 @@ const USE_CASES = {
     open: '/srv/salt/custom_event_app/init.sls',
     next: 'Apply the state "custom_event_app" to a minion. Then break the app on that minion with: echo down > /opt/custom-event-app/app.status. The event bus shows the "broken" event, fix.sh runs, and "recovered" follows.',
   },
+  config_tamper: {
+    label: 'Config Tamper',
+    about: 'Keeps the SSH service switched off: the service beacon (onchangeonly) reports when it is started, and a reactor applies the baseline again. Warning: applying it switches SSH off on that minion, so SSH logins to it stop, VRMachine\'s included. Never apply it to the Salt master.',
+    files: [
+      '/srv/salt/config_tamper/init.sls',
+      '/srv/salt/config_tamper/map.jinja',
+      '/srv/salt/config_tamper/beacon.sls',
+      '/srv/salt/config_tamper/undo.sls',
+      '/srv/salt/config_tamper/files/scripts/record.sh',
+      '/srv/reactor/config_tamper.sls',
+    ],
+    // This use case keeps its reactor file in its own folder.
+    kit: { '/srv/reactor/config_tamper.sls': 'config_tamper/reactor/config_tamper.sls' },
+    what: {
+      '/srv/salt/config_tamper/init.sls': 'The baseline: SSH stopped and not started at boot. Applying it switches SSH off on the minion.',
+      '/srv/salt/config_tamper/map.jinja': 'Service name per operating system, check interval, log file. The states import it.',
+      '/srv/salt/config_tamper/beacon.sls': 'Switches the service beacon on, with onchangeonly. The baseline includes it.',
+      '/srv/salt/config_tamper/undo.sls': 'Switches the beacon off and SSH on again (state config_tamper.undo).',
+      '/srv/salt/config_tamper/files/scripts/record.sh': 'Writes a log line on the minion each time SSH had to be stopped again.',
+      '/srv/reactor/config_tamper.sls': 'The reactor file. It stays on the master and applies the baseline when SSH was started.',
+    },
+    reactor: { tag: 'salt/beacon/*/config_tamper/*', files: ['/srv/reactor/config_tamper.sls'] },
+    state: 'config_tamper',
+    open: '/srv/salt/config_tamper/init.sls',
+    next: 'Warning: the state "config_tamper" switches SSH off on the minion it is applied to. Apply it to a minion (never the master), then start SSH on that minion\'s console with: systemctl start ssh. The event bus shows the event, and SSH is stopped again within seconds. To undo it, apply "config_tamper.undo".',
+  },
+  file_change: {
+    label: 'File Change',
+    about: 'Keeps /etc/ssh/sshd_config as a known good, hardened copy: the inotify beacon reports a change to the file, and a reactor puts the copy back. Read map.jinja first: two values decide who can still log in.',
+    files: [
+      '/srv/salt/file_change/init.sls',
+      '/srv/salt/file_change/map.jinja',
+      '/srv/salt/file_change/beacon.sls',
+      '/srv/salt/file_change/undo.sls',
+      '/srv/salt/file_change/files/config/sshd_config.jinja',
+      '/srv/salt/file_change/files/scripts/record.sh',
+      '/srv/reactor/file_change.sls',
+    ],
+    kit: { '/srv/reactor/file_change.sls': 'file_change/reactor/file_change.sls' },
+    what: {
+      '/srv/salt/file_change/init.sls': 'The state. It writes the known good sshd_config; sshd checks the file first.',
+      '/srv/salt/file_change/map.jinja': 'The values of the file. permit_root_login and password_authentication decide who can log in.',
+      '/srv/salt/file_change/beacon.sls': 'Installs pyinotify and switches the inotify beacon on. The state includes it.',
+      '/srv/salt/file_change/undo.sls': 'Switches the beacon off (state file_change.undo).',
+      '/srv/salt/file_change/files/config/sshd_config.jinja': 'The known good sshd_config, with the standard security settings.',
+      '/srv/salt/file_change/files/scripts/record.sh': 'Writes a log line on the minion each time the file was put back.',
+      '/srv/reactor/file_change.sls': 'The reactor file. It stays on the master and applies the state when sshd_config changed.',
+    },
+    reactor: { tag: 'salt/beacon/*/file_change/*', files: ['/srv/reactor/file_change.sls'] },
+    state: 'file_change',
+    open: '/srv/salt/file_change/map.jinja',
+    next: 'Check permit_root_login and password_authentication in map.jinja, then apply the state "file_change" to a minion. Then change the file on that minion with: echo "PermitEmptyPasswords yes" >> /etc/ssh/sshd_config. The event bus shows the event, and the line is gone again within seconds.',
+  },
 };
 
 function pick(id) {
@@ -49,16 +102,22 @@ function pick(id) {
   return useCase;
 }
 
-// Where a file of a use case sits in the kit's states folder.
-function local(statesDir, masterPath) {
-  return path.join(statesDir, ...localStates.place(masterPath).parts);
+// Where a file sits in the kit's states folder, as a relative path. A use case can keep
+// a file in its own folder ("kit"); otherwise it is where Git-Save would put it.
+function relative(useCase, masterPath) {
+  const own = useCase && useCase.kit && useCase.kit[masterPath];
+  return own || localStates.place(masterPath).relative;
+}
+
+function local(statesDir, masterPath, useCase) {
+  return path.join(statesDir, ...relative(useCase, masterPath).split('/'));
 }
 
 function list(statesDir) {
   return Object.entries(USE_CASES).map(([id, useCase]) => ({
     id, label: useCase.label, about: useCase.about, files: useCase.files, state: useCase.state, what: useCase.what || {},
     reactor: useCase.reactor ? useCase.reactor.tag : '',
-    available: useCase.files.every((file) => fs.existsSync(local(statesDir, file))),
+    available: useCase.files.every((file) => fs.existsSync(local(statesDir, file, useCase))),
   }));
 }
 
@@ -67,8 +126,8 @@ function list(statesDir) {
 async function install(ssh, target, statesDir, id, options) {
   const useCase = pick(String(id || ''));
   const files = useCase.files.map((file) => {
-    const from = local(statesDir, file);
-    if (!fs.existsSync(from)) throw bad(`The kit's states folder has no ${localStates.place(file).relative}. Get the kit again, or run "git pull" in its folder.`, 409);
+    const from = local(statesDir, file, useCase);
+    if (!fs.existsSync(from)) throw bad(`The kit's states folder has no ${relative(useCase, file)}. Get the kit again, or run "git pull" in its folder.`, 409);
     return { path: file, content: fs.readFileSync(from, 'utf8') };
   });
   for (const file of files) await builder.writeFile(ssh, target, file.path, file.content);
@@ -94,9 +153,9 @@ function file(statesDir, id, masterPath) {
   const useCase = pick(String(id || ''));
   const wanted = String(masterPath || '');
   if (!useCase.files.includes(wanted)) throw bad(`${useCase.label} has no such file.`, 404);
-  const from = local(statesDir, wanted);
-  if (!fs.existsSync(from)) throw bad(`The kit's states folder has no ${localStates.place(wanted).relative}. Get the kit again, or run "git pull" in its folder.`, 409);
-  return { id, path: wanted, name: wanted.slice(wanted.lastIndexOf('/') + 1), relative: 'states/' + localStates.place(wanted).relative, content: fs.readFileSync(from, 'utf8').replace(/\r\n?/g, '\n') };
+  const from = local(statesDir, wanted, useCase);
+  if (!fs.existsSync(from)) throw bad(`The kit's states folder has no ${relative(useCase, wanted)}. Get the kit again, or run "git pull" in its folder.`, 409);
+  return { id, path: wanted, name: wanted.slice(wanted.lastIndexOf('/') + 1), relative: 'states/' + relative(useCase, wanted), content: fs.readFileSync(from, 'utf8').replace(/\r\n?/g, '\n') };
 }
 
 module.exports = { USE_CASES, list, install, file };
