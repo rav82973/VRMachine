@@ -12,7 +12,6 @@ const { createApp } = require('../server');
 const minions = require('../lib/minions');
 const builder = require('../lib/statebuilder');
 const knowledge = require('../lib/saltknowledge');
-const assistant = require('../lib/assistant');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'vrm-minions-'));
 const PUBLIC_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyExampleOnlyExampleOnlyExampleOnly vrmachine-lab';
@@ -23,7 +22,7 @@ function makeConfig(extra) {
   fs.writeFileSync(path.join(dir, 'lab-ssh-key.pub'), PUBLIC_KEY + '\n');
   return Object.assign({
     masterVm: 'salt-master', minionVm: 'salt-minion', sshUser: 'demouser', sshPassword: 'test-only-password', rootPassword: 'test-only-root',
-    uiPort: 0, sshPort: 22, saltLts: '3008', llmBaseUrl: '', llmModel: '', keyPath: path.join(dir, 'lab-ssh-key'), dataDir: path.join(dir, 'data'),
+    uiPort: 0, sshPort: 22, saltLts: '3008', keyPath: path.join(dir, 'lab-ssh-key'), dataDir: path.join(dir, 'data'),
   }, extra || {});
 }
 
@@ -305,13 +304,11 @@ test('the orchestration notes are chosen to fit the request', () => {
   assert.ok(knowledge.select('orchestration', 'zzz', { maxChars: 3000 }).titles.length > 0, 'a vague question still gets the basics');
 });
 
-test('the orchestration notes can be read in the page, and the Assistant tab gets them', async (t) => {
+test('the orchestration notes can be read in the page', async (t) => {
   const config = makeConfig();
   const { app, call } = await startApp(fakeLab(), config);
   t.after(() => app.close());
   const reply = await call('/api/builder/knowledge');
   assert.equal(reply.data.topics[0].id, 'orchestration');
   assert.ok(reply.data.topics[0].text.length > 8000);
-  assert.match(assistant.stateNotes(config, 'explain orchestration to me'), /Notes on orchestration/);
-  assert.equal(assistant.stateNotes(config, 'is the minion up?'), '');
 });
