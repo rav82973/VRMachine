@@ -645,6 +645,7 @@ function createApp(options) {
     },
     // Sample use cases from the kit's states folder: list them, or put one on the master.
     'GET /api/builder/usecases': () => ({ useCases: useCases.list(options.statesDir || path.join(__dirname, '..', 'states')) }),
+    'GET /api/builder/usecase-file': (body, query) => useCases.file(options.statesDir || path.join(__dirname, '..', 'states'), query.get('id'), query.get('path')),
     'POST /api/builder/usecase': async (body) => {
       const target = await targetFor(config.masterVm);
       const made = await useCases.install(ssh, target, options.statesDir || path.join(__dirname, '..', 'states'), body.id, { connect: body.connect !== false });

@@ -657,7 +657,44 @@
           const connect = el('input', { type: 'checkbox', checked: '', id: `sb-usecase-connect-${item.id}` });
           return el('div', { class: 'sb-usecase' },
             el('div', null, el('strong', null, item.label), el('span', { class: 'hint' }, ' ' + item.about)),
-            el('details', null, el('summary', null, `Its ${item.files.length} files`), el('ul', { class: 'mono' }, item.files.map((file) => el('li', null, file)))),
+            el('details', { open: '' }, el('summary', null, `Its ${item.files.length} files: click one to read it in the editor`),
+              el('ul', { class: 'sb-usecase-files' }, item.files.map((file) => {
+                const read = () => api(`/api/builder/usecase-file?id=${encodeURIComponent(item.id)}&path=${encodeURIComponent(file)}`);
+                return el('li', null,
+                  el('a', {
+                    href: '#', class: 'mono', title: 'Show this file in the editor',
+                    onclick: async (event) => {
+                      event.preventDefault();
+                      try {
+                        const got = await read();
+                        const onMaster = !!(sb.tree && sb.tree.entries.some((entry) => entry.path === file));
+                        if (openDraft(file, got.content, `${got.relative} from the kit is in the editor, as ${file}. ${item.what[file] || ''} ` +
+                          (onMaster ? 'The master has a file by this name; "Save to the master" replaces it.' : 'It is not on the master yet; "Save to the master" puts it in its folder.'))) {
+                          $('#sb-text').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                        }
+                      } catch (err) {
+                        note(err.message, true);
+                      }
+                    },
+                  }, file),
+                  el('button', {
+                    class: 'btn btn-small', type: 'button', title: 'Download this file from the kit to this PC',
+                    onclick: async () => {
+                      try {
+                        const got = await read();
+                        const link = el('a', { href: URL.createObjectURL(new Blob([got.content], { type: 'text/plain;charset=utf-8' })), download: got.name });
+                        document.body.append(link);
+                        link.click();
+                        link.remove();
+                        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+                        note(`Downloaded ${got.name}, the kit's copy of ${file}.`);
+                      } catch (err) {
+                        note(err.message, true);
+                      }
+                    },
+                  }, 'Download'),
+                  el('span', { class: 'hint' }, item.what[file] || ''));
+              }))),
             item.reactor ? el('label', { class: 'sb-harden-toggle' }, connect, el('span', null, 'Also connect the event ', code(item.reactor), ' to its reactor file (restarts salt-master)')) : null,
             el('div', { class: 'git-row' }, el('button', {
               class: 'btn btn-primary', type: 'button', id: `sb-usecase-${item.id}`, disabled: item.available ? null : '',
