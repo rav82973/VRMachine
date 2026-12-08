@@ -538,13 +538,12 @@
     for (const tab of document.querySelectorAll('.workbench .tab')) {
       tab.classList.toggle('is-active', tab.dataset.tab === name);
     }
-    for (const panel of ['commands', 'states', 'builder', 'keys', 'git', 'cloudinit', 'assistant', 'reports', 'plugins']) {
+    for (const panel of ['commands', 'states', 'builder', 'keys', 'git', 'cloudinit', 'reports', 'plugins']) {
       $('#tab-' + panel).hidden = panel !== name;
     }
     if (name === 'states') loadStates();
     if (name === 'keys') loadKeys();
     if (name === 'git') gitCall('/api/git/status');
-    if (name === 'assistant') loadAssistant();
     if (name === 'cloudinit') renderCloudInitPicker();
     if (name === 'builder' && window.VRMBuilder) window.VRMBuilder.show();
     if (name === 'reports' && window.VRMReports) window.VRMReports.showReports();
@@ -799,141 +798,6 @@
     }
   }
 
-  // ---- assistant -------------------------------------------------------------------------------
-  const ai = { history: [], loaded: false, busy: false };
-
-  function renderProfile(profile) {
-    const list = $('#ai-profile');
-    if (!profile) {
-      fill(list, el('li', null, 'Nothing yet. Press "Learn the lab" so the model knows your minions and states.'));
-      $('#ai-learn').textContent = 'Learn the lab';
-      return;
-    }
-    fill(list, profile.lines.map((line) => el('li', null, line)),
-      el('li', { class: 'hint' }, 'Learned ' + new Date(profile.learnedAt).toLocaleString()));
-    $('#ai-learn').textContent = 'Learn again';
-  }
-
-  async function loadAssistant() {
-    const pill = $('#ai-status');
-    try {
-      const data = await api('/api/assistant/status');
-      pill.className = 'pill ' + (data.reachable ? 'pill-ok' : 'pill-bad');
-      pill.textContent = data.reachable ? `Lemonade at ${data.baseUrl.replace(/^https?:\/\//, '')}` : 'Lemonade is not running';
-      const select = $('#ai-model');
-      const chosen = select.value || data.model;
-      fill(select, data.models.map((id) => el('option', { value: id }, id)));
-      if (data.models.includes(chosen)) select.value = chosen;
-      if (data.configuredMissing) {
-        pill.className = 'pill pill-warn';
-        pill.textContent = `Lemonade has no model "${data.configured}" (llmModel in vrmachine.config.json): download it in Lemonade, or pick one here`;
-      }
-      renderProfile(data.profile);
-      if (!ai.loaded) {
-        ai.loaded = true;
-        $('#ai-knows').open = !data.profile;
-        aiMessage('assistant', data.reachable
-          ? 'Tell me what you want to do on the lab. I turn it into one Salt command and show it to you. Commands that change something wait for your OK.'
-          : data.error);
-      }
-    } catch (err) {
-      pill.className = 'pill pill-bad';
-      pill.textContent = err.message;
-    }
-  }
-
-  function aiMessage(role, text) {
-    const bubble = el('div', { class: 'ai-msg ' + role }, el('div', { class: 'text' }, text));
-    const log = $('#ai-log');
-    log.append(bubble);
-    log.scrollTop = log.scrollHeight;
-    return bubble;
-  }
-
-  async function learnLab() {
-    const button = $('#ai-learn');
-    button.disabled = true;
-    button.textContent = 'Learning...';
-    try {
-      renderProfile(await api('/api/assistant/learn', {}));
-    } catch (err) {
-      fill($('#ai-profile'), el('li', null, err.message));
-      button.textContent = 'Learn the lab';
-    }
-    button.disabled = false;
-  }
-
-  // Run what the model proposed, show the output, then ask the model to explain it.
-  async function aiRun(action, question, card) {
-    const row = card.querySelector('.row');
-    fill(row, el('span', { class: 'ai-hint' }, 'Running on the master...'));
-    let data;
-    try {
-      data = action.type === 'apply'
-        ? await api('/api/salt/apply', { target: action.target, state: action.state, test: action.test })
-        : await api('/api/salt/run', { target: action.target, fun: action.fun, args: action.args });
-    } catch (err) {
-      fill(row, el('span', { class: 'note' }, err.message));
-      return;
-    }
-    fill(row, el('span', { class: 'ai-hint' }, `Done · exit ${data.code}`));
-    const output = el('pre', null);
-    showOutput(output, data);
-    card.append(output);
-    ai.history.push({ role: 'user', content: `(VRMachine ran: ${data.command} - exit ${data.code})` });
-    const explain = el('div', { class: 'explain ai-hint' }, 'Reading the result...');
-    card.parentNode.append(explain);
-    try {
-      const answer = await api('/api/assistant/explain', {
-        question, command: data.command, result: data.result !== null ? data.result : (data.raw || data.stderr), model: $('#ai-model').value,
-      });
-      explain.className = 'explain';
-      explain.textContent = answer.say || '';
-    } catch (err) {
-      explain.textContent = 'The result is shown, but the model could not summarise it: ' + err.message;
-    }
-    $('#ai-log').scrollTop = $('#ai-log').scrollHeight;
-  }
-
-  async function aiAsk(event) {
-    event.preventDefault();
-    const input = $('#ai-input');
-    const prompt = input.value.trim();
-    if (!prompt || ai.busy) return;
-    ai.busy = true;
-    $('#ai-send').disabled = true;
-    input.value = '';
-    aiMessage('user', prompt);
-    const bubble = aiMessage('assistant', 'Thinking...');
-    try {
-      const data = await api('/api/assistant/ask', { prompt, history: ai.history, model: $('#ai-model').value });
-      bubble.querySelector('.text').textContent = data.say || (data.action ? 'Here is the command I would run.' : 'I have no answer for that.');
-      ai.history.push({ role: 'user', content: prompt });
-      ai.history.push({ role: 'assistant', content: (data.say || '') + (data.action ? ` [proposed: ${data.action.command}]` : '') });
-      ai.history = ai.history.slice(-8);
-      if (data.problem) bubble.append(el('div', { class: 'note' }, data.problem));
-      if (data.action) {
-        const action = data.action;
-        const card = el('div', { class: 'ai-cmd' }, el('code', null, action.command), el('div', { class: 'row' }));
-        bubble.append(card);
-        if (action.readOnly && $('#ai-auto').checked) {
-          aiRun(action, prompt, card);
-        } else {
-          fill(card.querySelector('.row'),
-            el('button', { class: 'btn btn-primary btn-small', type: 'button', onclick: () => aiRun(action, prompt, card) }, action.readOnly ? 'Run' : 'Run this change'),
-            el('button', { class: 'btn btn-small', type: 'button', onclick: () => fill(card.querySelector('.row'), el('span', { class: 'ai-hint' }, 'Not run.')) }, 'Skip'),
-            action.readOnly ? null : el('span', { class: 'ai-hint' }, 'This can change the minion, so it waits for you.'));
-        }
-      }
-    } catch (err) {
-      bubble.querySelector('.text').textContent = err.message;
-    }
-    ai.busy = false;
-    $('#ai-send').disabled = false;
-    $('#ai-log').scrollTop = $('#ai-log').scrollHeight;
-    input.focus();
-  }
-
   // What the State Builder (builder.js) shares with this file.
   window.VRM = {
     $, el, fill, api, showOutput, renderStateResult, showBanner, showTab,
@@ -952,8 +816,6 @@
     tab.addEventListener('click', () => showTab(tab.dataset.tab));
   }
   $('#git-reload').addEventListener('click', () => gitCall('/api/git/status'));
-  $('#ai-form').addEventListener('submit', aiAsk);
-  $('#ai-learn').addEventListener('click', learnLab);
   $('#bus-filter').addEventListener('change', () => {
     for (const row of document.querySelectorAll('.bus-row')) row.hidden = !busShows(row.dataset.direction);
   });

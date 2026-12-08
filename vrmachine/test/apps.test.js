@@ -124,7 +124,7 @@ test('an app is added below what the file holds, once, and web servers do not sh
 test('the page gets the list without a state library, and the states through the render route', async (t) => {
   const config = {
     masterVm: 'salt-master', minionVm: 'salt-minion', sshUser: 'demouser', sshPassword: 'test-only-password', rootPassword: '',
-    uiPort: 0, sshPort: 22, llmBaseUrl: '', llmModel: '', keyPath: '', dataDir: fs.mkdtempSync(path.join(work, 'data-')),
+    uiPort: 0, sshPort: 22, keyPath: '', dataDir: fs.mkdtempSync(path.join(work, 'data-')),
   };
   const used = [];
   const ssh = { run: async (target, command) => { used.push(command); return { code: 127, stdout: '', stderr: 'no command is expected here' }; } };

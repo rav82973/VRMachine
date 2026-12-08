@@ -750,46 +750,6 @@ deploy key, so VRMachine never asks for a Git password or token. From the page
 you pull the latest states and commit and push what you changed in the lab.
 When a state goes wrong, the repository shows what the file said before.
 
-### The assistant
-
-The **Assistant** tab lets you ask in plain language, for example "how much
-disk space is left on the minion?" or "do a dry run of the web state". It uses
-a language model that runs on your own PC through Lemonade Server, so with the
-default settings nothing about your lab is sent to an online AI service. What
-the assistant knows about the lab is kept in a local file,
-`vrmachine/data/environment.json`, and handed to the model with each request;
-the model itself stores nothing.
-
-The assistant is deliberately kept on a short lead. The model only names a
-function, a target and arguments. VRMachine builds the one Salt command from
-that, refuses what it cannot validate, such as a state that does not exist,
-and sorts the command into "only reads" or "changes something". A command that
-only reads may run at once. Anything that changes a minion waits until you
-press "Run this change". The raw output is always shown next to the model's
-summary, because small local models make mistakes.
-
-### Which model to use
-
-The assistant needs a small chat model that follows instructions and answers
-in a fixed shape. Bigger is not better here: a model of 3 to 4 billion
-parameters is quick on a laptop and leaves memory for the two
-virtual machines. Download one on the Models page of Lemonade, put its name
-in `llmModel` in `vrmachine.config.json` and restart VRMachine. The Model
-list on the Assistant tab switches for the session, and the tab says so when
-Lemonade does not have the model the config names.
-
-| Your PC | Model in Lemonade | Why this one |
-|---|---|---|
-| AMD Ryzen AI 300 series or newer, on Windows | `Qwen2.5-3B-Instruct-Hybrid` (3.7 GB) | Runs on the NPU and the built-in GPU together, so the processor stays free for the virtual machines. VRMachine's own lab uses it. |
-| The same, with Lemonade v2026.49.0 (late November 2026) or newer | `Qwen2.5-3B-Instruct-NPU` (4.2 GB) | That release moved to Ryzen AI 1.9 and replaced the Hybrid builds with NPU builds. It is the same Qwen2.5-3B-Instruct, built for the NPU alone. |
-| A Ryzen AI PC with memory to spare | `Qwen2.5-7B-Instruct-NPU` (8.9 GB) | Slower, but better at following longer instructions. |
-| Any other PC: a graphics card through Vulkan, or the processor alone | `Qwen3-4B-Instruct-2507-GGUF` (2.5 GB) or `Llama-3.2-3B-Instruct-GGUF` (2.1 GB) | llama.cpp models run on almost any hardware. |
-
-Leave out models that Lemonade labels "reasoning", such as `Qwen3-4B-GGUF`.
-They think out loud before they answer. VRMachine skips over that part, but
-it makes every answer much slower. NPU and Hybrid models need Lemonade on
-Windows; on other systems use a GGUF model.
-
 ## What this gives you against AI-related security threats
 
 AI changes the picture for a server in two ways. Attackers can use it: work
@@ -813,10 +773,6 @@ about them. A reactor can answer them by itself, which matters when the attack
 is faster than the person on call; what the answer is, you decide and write.
 The fourth is what states are for: a dry run shows what has drifted, and
 applying the state puts the machine back the way the file describes it.
-
-The assistant shows the other half, which is how to let an AI near a server at
-all. It proposes one command, the command is built and validated by ordinary
-code, a person approves every change, and the model runs on your own machine.
 
 The outcome is not a product that stops AI threats. It is a working loop of
 detect, decide and respond, on real Salt, that you can watch, break and
@@ -856,8 +812,7 @@ are at [saltproject.io](https://saltproject.io).
 
 You need Windows 11 Pro, because the lab uses Hyper-V, with virtualization
 switched on in the PC's firmware. The two virtual machines need about 4 GB of
-free memory and up to 25 GB of disk. The assistant is optional; it needs
-Lemonade Server with a model downloaded in it (see "Which model to use").
+free memory and up to 25 GB of disk.
 
 **1. Get the files.** Clone this repository with Git, or download it as a zip
 file (the green "Code" button on GitHub, then "Download ZIP") and extract it.

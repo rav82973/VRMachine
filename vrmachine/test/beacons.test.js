@@ -191,7 +191,7 @@ function fakeMaster() {
 async function startApp(master, extra) {
   const config = Object.assign({
     masterVm: 'salt-master', minionVm: 'salt-minion', sshUser: 'demouser', sshPassword: 'test-only-password', rootPassword: '',
-    uiPort: 0, sshPort: 22, llmBaseUrl: '', llmModel: '', keyPath: '', dataDir: fs.mkdtempSync(path.join(work, 'data-')),
+    uiPort: 0, sshPort: 22, keyPath: '', dataDir: fs.mkdtempSync(path.join(work, 'data-')),
   }, extra || {});
   const vms = ['salt-master', 'salt-minion', 'web2'].map((name, index) => ({ name, state: 'Running', ipv4: [`10.0.0.${index + 1}`], release: '' }));
   const app = createApp({ config, multipass: { ACTIONS: new Set(), list: async () => vms }, ssh: { run: master.run }, retryDelayMs: 0 });
