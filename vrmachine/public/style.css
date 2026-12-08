@@ -350,6 +350,10 @@ textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px
 .sb-pane { min-width: 0; }
 .sb-pane > label { margin-bottom: 8px; }
 .sb-editor { min-width: 0; position: sticky; top: 12px; }
+.sb-pathrow { display: flex; align-items: center; gap: 2px; }
+.sb-pathrow #sb-root { color: var(--muted); white-space: nowrap; }
+.sb-pathrow input { flex: 1; min-width: 0; padding: 4px 6px; font-size: 12.5px; }
+.sb-pathrow .btn-small { margin-left: 6px; white-space: nowrap; }
 .sb-file { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; font-size: 12.5px; word-break: break-all; }
 .sb-text { display: block; width: 100%; height: 440px; white-space: pre; overflow: auto; tab-size: 2; }
 .sb-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
