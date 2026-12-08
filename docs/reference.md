@@ -281,6 +281,21 @@ and **Apply**. The list works before the state library is loaded.
 - **Undo** behind the note takes the app out again; **Clear** empties the
   editor.
 
+### The path of the file in the editor
+
+Above the editor the file's path is shown as `/srv/salt/` followed by a box
+with its folders and file name, for example `myproject/my.sls`. Type another
+path and press Enter (or "Use this path") and the text in the editor belongs
+to that path from then on: "Save to the master" writes it there and creates
+the folders. The file it came from stays on the master as it was, so this
+also makes a copy under another name. With no file open, typing a path starts
+a new, empty file.
+
+Names are made of letters, digits, dots, dashes and underscores, at most 8
+deep. A state file ends in `.sls`; `/srv/salt/myproject/my.sls` is applied as
+`myproject.my`. A pillar or reactor file keeps its own root (`/srv/pillar/`,
+`/srv/reactor/`), because Salt only reads those there.
+
 ### Download and Git-Save
 
 - **Download** saves the text of the editor, saved on the master or not, as a
